@@ -1283,3 +1283,601 @@ RCT_REMAP_METHOD(sha1, sha1:(NSString *)input resolver:(RCTPromiseResolveBlock)r
 }
 
 @end
+
+// ============================================================================
+// FileSystemModule — iOS 原生实现（对应 lyswhut/react-native-file-system）
+//
+// 背景：react-native-file-system 这个库只有 Android 原生代码，它的 podspec
+// 声明了 ios/**/*.{h,m,mm}，但仓库里根本没有 ios/ 目录，所以 pod install 后
+// 是一个空 pod，JS 侧 NativeModules.FileSystemModule 为 undefined，
+// 启动时 Dirs = FileSystemModule.getConstants() 直接抛错导致应用无法使用。
+// 这里在 App 内直接实现一个同名原生模块，用 NSFileManager / CommonCrypto /
+// zlib 实现与 Android 版相同的接口，JS 代码一行不用改。
+//
+// 注意：
+// - Android 专属的文档树/文件选择器（openDocumentTree / openDocument，基于
+//   Android Storage Access Framework）在 iOS 上没有等价物，这里直接 reject。
+// - getPersistedUriPermissions 返回空数组；SDCardDir 用 DocumentDir 代替。
+// - getExternalStoragePaths 在 iOS 上返回 [DocumentDir]（不可移除）或 []（可移除）。
+// ============================================================================
+
+#import <zlib.h>
+
+@interface FileSystemModule : NSObject <RCTBridgeModule>
+@end
+
+@implementation FileSystemModule
+
+RCT_EXPORT_MODULE();
+
++ (BOOL)requiresMainQueueSetup {
+  return NO;
+}
+
+- (NSDictionary *)constantsToExport {
+  NSArray *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
+  NSArray *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+  NSString *cacheDir = caches.firstObject ?: @"";
+  NSString *docDir = docs.firstObject ?: @"";
+  NSString *bundleDir = [[NSBundle mainBundle] bundlePath] ?: @"";
+  return @{
+    @"CacheDir": cacheDir,
+    @"DatabaseDir": docDir,
+    @"DocumentDir": docDir,
+    @"MainBundleDir": bundleDir,
+    @"SDCardDir": docDir,
+  };
+}
+
+#pragma mark - helpers
+
+- (NSString *)mimeTypeForPath:(NSString *)path {
+  NSString *ext = [[path pathExtension] lowercaseString];
+  if (ext.length == 0) return @"application/octet-stream";
+  static NSDictionary *map = nil;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    map = @{
+      @"mp3": @"audio/mpeg",
+      @"flac": @"audio/flac",
+      @"wav": @"audio/wav",
+      @"m4a": @"audio/mp4",
+      @"aac": @"audio/aac",
+      @"ogg": @"audio/ogg",
+      @"opus": @"audio/opus",
+      @"wma": @"audio/x-ms-wma",
+      @"ape": @"audio/ape",
+      @"mid": @"audio/midi",
+      @"midi": @"audio/midi",
+      @"jpg": @"image/jpeg",
+      @"jpeg": @"image/jpeg",
+      @"png": @"image/png",
+      @"gif": @"image/gif",
+      @"webp": @"image/webp",
+      @"bmp": @"image/bmp",
+      @"heic": @"image/heic",
+      @"json": @"application/json",
+      @"txt": @"text/plain",
+      @"log": @"text/plain",
+      @"lrc": @"text/plain",
+      @"xml": @"text/xml",
+      @"html": @"text/html",
+      @"htm": @"text/html",
+      @"css": @"text/css",
+      @"js": @"application/javascript",
+      @"zip": @"application/zip",
+      @"gz": @"application/gzip",
+      @"pdf": @"application/pdf",
+      @"mp4": @"video/mp4",
+      @"mov": @"video/quicktime",
+      @"mkv": @"video/x-matroska",
+    };
+  });
+  NSString *type = map[ext];
+  return type ?: @"application/octet-stream";
+}
+
+- (NSDictionary *)fileInfoForPath:(NSString *)path {
+  NSFileManager *fm = [NSFileManager defaultManager];
+  BOOL isDir = NO;
+  BOOL exists = [fm fileExistsAtPath:path isDirectory:&isDir];
+  NSString *name = [path lastPathComponent];
+  NSDictionary *attrs = exists ? [fm attributesOfItemAtPath:path error:nil] : nil;
+  unsigned long long size = 0;
+  double lastModified = 0;
+  if (attrs) {
+    size = [attrs[NSFileSize] unsignedLongLongValue];
+    NSDate *date = attrs[NSFileModificationDate];
+    if (date) lastModified = [date timeIntervalSince1970] * 1000.0;
+  }
+  BOOL isFile = exists && !isDir;
+  id mimeType = [NSNull null];
+  if (isFile) mimeType = [self mimeTypeForPath:path];
+  return @{
+    @"path": path ?: @"",
+    @"name": name ?: @"",
+    @"isDirectory": @(isDir),
+    @"isFile": @(isFile),
+    @"mimeType": mimeType,
+    @"size": @(isFile ? size : 0),
+    @"lastModified": @(lastModified),
+    @"canRead": @([fm isReadableFileAtPath:path]),
+  };
+}
+
+- (void)reject:(RCTPromiseRejectBlock)reject withMessage:(NSString *)message {
+  if (reject) reject(@"ERROR", message ?: @"unknown error", nil);
+}
+
+- (void)reject:(RCTPromiseRejectBlock)reject withError:(NSError *)error {
+  if (reject) reject(@"ERROR", error.localizedDescription ?: @"unknown error", error);
+}
+
+- (NSData *)gzipData:(NSData *)data {
+  if (data.length == 0) return data;
+  z_stream strm;
+  memset(&strm, 0, sizeof(strm));
+  if (deflateInit2(&strm, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) != Z_OK) return nil;
+  NSMutableData *out = [NSMutableData dataWithLength:deflateBound(&strm, (uLong)data.length)];
+  strm.next_in = (Bytef *)data.bytes;
+  strm.avail_in = (uInt)data.length;
+  strm.next_out = (Bytef *)out.mutableBytes;
+  strm.avail_out = (uInt)out.length;
+  int status = deflate(&strm, Z_FINISH);
+  out.length = strm.total_out;
+  deflateEnd(&strm);
+  if (status != Z_STREAM_END) return nil;
+  return out;
+}
+
+- (NSData *)unGzipData:(NSData *)data {
+  if (data.length == 0) return data;
+  z_stream strm;
+  memset(&strm, 0, sizeof(strm));
+  if (inflateInit2(&strm, 15 + 16) != Z_OK) return nil;
+  NSMutableData *out = [NSMutableData dataWithLength:data.length * 4 + 1024];
+  strm.next_in = (Bytef *)data.bytes;
+  strm.avail_in = (uInt)data.length;
+  int status = Z_OK;
+  while (status == Z_OK) {
+    if (strm.total_out >= out.length) [out increaseLengthBy:data.length * 2 + 1024];
+    strm.next_out = (Bytef *)out.mutableBytes + strm.total_out;
+    strm.avail_out = (uInt)(out.length - strm.total_out);
+    status = inflate(&strm, Z_NO_FLUSH);
+  }
+  out.length = strm.total_out;
+  inflateEnd(&strm);
+  if (status != Z_STREAM_END) return nil;
+  return out;
+}
+
+- (NSString *)hexDigestForData:(NSData *)data algorithm:(NSString *)algorithm {
+  unsigned char digest[CC_SHA512_DIGEST_LENGTH];
+  NSUInteger length = 0;
+  if ([algorithm isEqualToString:@"md5"]) {
+    CC_MD5(data.bytes, (CC_LONG)data.length, digest);
+    length = CC_MD5_DIGEST_LENGTH;
+  } else if ([algorithm isEqualToString:@"sha1"]) {
+    CC_SHA1(data.bytes, (CC_LONG)data.length, digest);
+    length = CC_SHA1_DIGEST_LENGTH;
+  } else if ([algorithm isEqualToString:@"sha224"]) {
+    CC_SHA224(data.bytes, (CC_LONG)data.length, digest);
+    length = CC_SHA224_DIGEST_LENGTH;
+  } else if ([algorithm isEqualToString:@"sha256"]) {
+    CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
+    length = CC_SHA256_DIGEST_LENGTH;
+  } else if ([algorithm isEqualToString:@"sha384"]) {
+    CC_SHA384(data.bytes, (CC_LONG)data.length, digest);
+    length = CC_SHA384_DIGEST_LENGTH;
+  } else if ([algorithm isEqualToString:@"sha512"]) {
+    CC_SHA512(data.bytes, (CC_LONG)data.length, digest);
+    length = CC_SHA512_DIGEST_LENGTH;
+  } else {
+    return nil;
+  }
+  NSMutableString *hex = [NSMutableString stringWithCapacity:length * 2];
+  for (NSUInteger i = 0; i < length; i++) [hex appendFormat:@"%02x", digest[i]];
+  return hex;
+}
+
+#pragma mark - FileSystem methods
+
+RCT_EXPORT_METHOD(ls:(NSString *)path
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSFileManager *fm = [NSFileManager defaultManager];
+  BOOL isDir = NO;
+  if (![fm fileExistsAtPath:path isDirectory:&isDir] || !isDir) {
+    [self reject:reject withMessage:@"path is not a directory"];
+    return;
+  }
+  NSError *error = nil;
+  NSArray *contents = [fm contentsOfDirectoryAtPath:path error:&error];
+  if (error) {
+    [self reject:reject withError:error];
+    return;
+  }
+  NSMutableArray *result = [NSMutableArray array];
+  for (NSString *name in contents) {
+    NSString *child = [path stringByAppendingPathComponent:name];
+    [result addObject:[self fileInfoForPath:child]];
+  }
+  resolve(result);
+}
+
+RCT_EXPORT_METHOD(readFile:(NSString *)path
+                  encoding:(NSString *)encoding
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSData *data = [NSData dataWithContentsOfFile:path];
+  if (!data) {
+    [self reject:reject withMessage:@"failed to read file"];
+    return;
+  }
+  if ([encoding isEqualToString:@"base64"]) {
+    resolve([data base64EncodedStringWithOptions:0]);
+  } else {
+    NSString *str = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    resolve(str ?: @"");
+  }
+}
+
+RCT_EXPORT_METHOD(writeFile:(NSString *)path
+                  data:(NSString *)data
+                  encoding:(NSString *)encoding
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSData *bytes = nil;
+  if ([encoding isEqualToString:@"base64"]) {
+    bytes = [[NSData alloc] initWithBase64EncodedString:data options:NSDataBase64DecodingIgnoreUnknownCharacters];
+  } else {
+    bytes = [data dataUsingEncoding:NSUTF8StringEncoding];
+  }
+  if (!bytes) {
+    [self reject:reject withMessage:@"failed to encode data"];
+    return;
+  }
+  NSString *parent = [path stringByDeletingLastPathComponent];
+  NSError *error = nil;
+  [[NSFileManager defaultManager] createDirectoryAtPath:parent withIntermediateDirectories:YES attributes:nil error:nil];
+  BOOL ok = [bytes writeToFile:path options:NSDataWritingAtomic error:&error];
+  if (!ok) {
+    [self reject:reject withError:error];
+    return;
+  }
+  resolve([NSNull null]);
+}
+
+RCT_EXPORT_METHOD(appendFile:(NSString *)path
+                  data:(NSString *)data
+                  encoding:(NSString *)encoding
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSData *bytes = nil;
+  if ([encoding isEqualToString:@"base64"]) {
+    bytes = [[NSData alloc] initWithBase64EncodedString:data options:NSDataBase64DecodingIgnoreUnknownCharacters];
+  } else {
+    bytes = [data dataUsingEncoding:NSUTF8StringEncoding];
+  }
+  if (!bytes) {
+    [self reject:reject withMessage:@"failed to encode data"];
+    return;
+  }
+  NSFileManager *fm = [NSFileManager defaultManager];
+  NSString *parent = [path stringByDeletingLastPathComponent];
+  [fm createDirectoryAtPath:parent withIntermediateDirectories:YES attributes:nil error:nil];
+  if (![fm fileExistsAtPath:path]) {
+    NSError *error = nil;
+    BOOL ok = [bytes writeToFile:path options:NSDataWritingAtomic error:&error];
+    if (!ok) {
+      [self reject:reject withError:error];
+      return;
+    }
+    resolve([NSNull null]);
+    return;
+  }
+  NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:path];
+  if (!handle) {
+    [self reject:reject withMessage:@"failed to open file for appending"];
+    return;
+  }
+  @try {
+    [handle seekToEndOfFile];
+    [handle writeData:bytes];
+  } @catch (NSException *e) {
+    [handle closeFile];
+    [self reject:reject withMessage:e.reason];
+    return;
+  }
+  [handle closeFile];
+  resolve([NSNull null]);
+}
+
+RCT_EXPORT_METHOD(mkdir:(NSString *)path
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSError *error = nil;
+  [[NSFileManager defaultManager] createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:&error];
+  if (error) {
+    [self reject:reject withError:error];
+    return;
+  }
+  resolve([self fileInfoForPath:path]);
+}
+
+RCT_EXPORT_METHOD(stat:(NSString *)path
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  resolve([self fileInfoForPath:path]);
+}
+
+RCT_EXPORT_METHOD(exists:(NSString *)path
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  BOOL exists = [[NSFileManager defaultManager] fileExistsAtPath:path];
+  resolve(@(exists));
+}
+
+RCT_EXPORT_METHOD(unlink:(NSString *)path
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSError *error = nil;
+  [[NSFileManager defaultManager] removeItemAtPath:path error:&error];
+  if (error) {
+    [self reject:reject withError:error];
+    return;
+  }
+  resolve([NSNull null]);
+}
+
+RCT_EXPORT_METHOD(cp:(NSString *)fromPath
+                  toPath:(NSString *)toPath
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSFileManager *fm = [NSFileManager defaultManager];
+  NSString *parent = [toPath stringByDeletingLastPathComponent];
+  [fm createDirectoryAtPath:parent withIntermediateDirectories:YES attributes:nil error:nil];
+  if ([fm fileExistsAtPath:toPath]) {
+    [fm removeItemAtPath:toPath error:nil];
+  }
+  NSError *error = nil;
+  BOOL ok = [fm copyItemAtPath:fromPath toPath:toPath error:&error];
+  if (!ok) {
+    [self reject:reject withError:error];
+    return;
+  }
+  resolve([NSNull null]);
+}
+
+RCT_EXPORT_METHOD(mv:(NSString *)fromPath
+                  toPath:(NSString *)toPath
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSFileManager *fm = [NSFileManager defaultManager];
+  NSString *parent = [toPath stringByDeletingLastPathComponent];
+  [fm createDirectoryAtPath:parent withIntermediateDirectories:YES attributes:nil error:nil];
+  if ([fm fileExistsAtPath:toPath]) {
+    [fm removeItemAtPath:toPath error:nil];
+  }
+  NSError *error = nil;
+  BOOL ok = [fm moveItemAtPath:fromPath toPath:toPath error:&error];
+  if (!ok) {
+    // 跨卷移动失败时回退到复制+删除
+    error = nil;
+    ok = [fm copyItemAtPath:fromPath toPath:toPath error:&error];
+    if (ok) {
+      [fm removeItemAtPath:fromPath error:nil];
+    }
+  }
+  if (!ok) {
+    [self reject:reject withError:error];
+    return;
+  }
+  resolve([NSNull null]);
+}
+
+RCT_EXPORT_METHOD(rename:(NSString *)fromPath
+                  name:(NSString *)name
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSString *parent = [fromPath stringByDeletingLastPathComponent];
+  NSString *toPath = [parent stringByAppendingPathComponent:name];
+  NSError *error = nil;
+  BOOL ok = [[NSFileManager defaultManager] moveItemAtPath:fromPath toPath:toPath error:&error];
+  if (!ok) {
+    [self reject:reject withError:error];
+    return;
+  }
+  resolve(@(YES));
+}
+
+#pragma mark - gzip / hash / storage
+
+RCT_EXPORT_METHOD(gzipFile:(NSString *)fromPath
+                  toPath:(NSString *)toPath
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  gzFile gz = gzopen([toPath UTF8String], "wb");
+  if (!gz) {
+    [self reject:reject withMessage:@"failed to create gzip file"];
+    return;
+  }
+  NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:fromPath];
+  if (!handle) {
+    gzclose(gz);
+    [self reject:reject withMessage:@"failed to open source file"];
+    return;
+  }
+  uint8_t buffer[4096];
+  BOOL failed = NO;
+  while (YES) {
+    NSData *chunk = [handle readDataOfLength:sizeof(buffer)];
+    if (chunk.length == 0) break;
+    if (gzwrite(gz, chunk.bytes, (unsigned)chunk.length) == 0) {
+      failed = YES;
+      break;
+    }
+  }
+  [handle closeFile];
+  gzclose(gz);
+  if (failed) {
+    [self reject:reject withMessage:@"failed to write gzip data"];
+    return;
+  }
+  resolve([NSNull null]);
+}
+
+RCT_EXPORT_METHOD(unGzipFile:(NSString *)fromPath
+                  toPath:(NSString *)toPath
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  gzFile gz = gzopen([fromPath UTF8String], "rb");
+  if (!gz) {
+    [self reject:reject withMessage:@"failed to open gzip file"];
+    return;
+  }
+  NSString *parent = [toPath stringByDeletingLastPathComponent];
+  [[NSFileManager defaultManager] createDirectoryAtPath:parent withIntermediateDirectories:YES attributes:nil error:nil];
+  [[NSFileManager defaultManager] createFileAtPath:toPath contents:nil attributes:nil];
+  NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:toPath];
+  if (!handle) {
+    gzclose(gz);
+    [self reject:reject withMessage:@"failed to create output file"];
+    return;
+  }
+  uint8_t buffer[4096];
+  int len = 0;
+  while ((len = gzread(gz, buffer, sizeof(buffer))) > 0) {
+    [handle writeData:[NSData dataWithBytes:buffer length:(NSUInteger)len]];
+  }
+  [handle closeFile];
+  gzclose(gz);
+  resolve([NSNull null]);
+}
+
+RCT_EXPORT_METHOD(gzipString:(NSString *)data
+                  encoding:(NSString *)encoding
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSData *input = nil;
+  if ([encoding isEqualToString:@"base64"]) {
+    input = [[NSData alloc] initWithBase64EncodedString:data options:NSDataBase64DecodingIgnoreUnknownCharacters];
+  } else {
+    input = [data dataUsingEncoding:NSUTF8StringEncoding];
+  }
+  if (!input) {
+    [self reject:reject withMessage:@"failed to encode data"];
+    return;
+  }
+  NSData *gzipped = [self gzipData:input];
+  if (!gzipped) {
+    [self reject:reject withMessage:@"gzip failed"];
+    return;
+  }
+  resolve([gzipped base64EncodedStringWithOptions:0]);
+}
+
+RCT_EXPORT_METHOD(unGzipString:(NSString *)data
+                  encoding:(NSString *)encoding
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSData *input = [[NSData alloc] initWithBase64EncodedString:data options:NSDataBase64DecodingIgnoreUnknownCharacters];
+  if (!input) {
+    [self reject:reject withMessage:@"failed to decode base64 data"];
+    return;
+  }
+  NSData *plain = [self unGzipData:input];
+  if (!plain) {
+    [self reject:reject withMessage:@"gunzip failed"];
+    return;
+  }
+  if ([encoding isEqualToString:@"base64"]) {
+    resolve([plain base64EncodedStringWithOptions:0]);
+  } else {
+    NSString *str = [[NSString alloc] initWithData:plain encoding:NSUTF8StringEncoding];
+    resolve(str ?: @"");
+  }
+}
+
+RCT_EXPORT_METHOD(hash:(NSString *)path
+                  algorithm:(NSString *)algorithm
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSData *data = [NSData dataWithContentsOfFile:path];
+  if (!data) {
+    [self reject:reject withMessage:@"failed to read file"];
+    return;
+  }
+  NSString *hex = [self hexDigestForData:data algorithm:algorithm ?: @"md5"];
+  if (!hex) {
+    [self reject:reject withMessage:@"Invalid hash algorithm"];
+    return;
+  }
+  resolve(hex);
+}
+
+RCT_EXPORT_METHOD(getExternalStoragePaths:(BOOL)isRemovable
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  if (isRemovable) {
+    resolve(@[]);
+    return;
+  }
+  NSArray *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+  resolve(@[docs.firstObject ?: @""]);
+}
+
+RCT_EXPORT_METHOD(getAllExternalStoragePaths:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSArray *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+  resolve(@[docs.firstObject ?: @""]);
+}
+
+RCT_EXPORT_METHOD(getPersistedUriPermissions:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  // iOS 没有 Android 的持久化 URI 权限概念，返回空数组
+  resolve(@[]);
+}
+
+RCT_EXPORT_METHOD(releasePersistableUriPermission:(NSString *)uri)
+{
+  // iOS 上无操作
+}
+
+#pragma mark - Android 专属文件选择器（iOS 暂不支持）
+
+RCT_EXPORT_METHOD(openDocumentTree:(BOOL)persist
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  [self reject:reject withMessage:@"openDocumentTree is not supported on iOS"];
+}
+
+RCT_EXPORT_METHOD(openDocument:(NSDictionary *)options
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  [self reject:reject withMessage:@"openDocument is not supported on iOS"];
+}
+
+@end
+
