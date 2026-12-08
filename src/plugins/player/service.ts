@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-misused-promises */
 import TrackPlayer, { State as TPState, Event as TPEvent } from 'react-native-track-player'
+import { Platform } from 'react-native'
 // import { store } from '@/store'
 // import { action as playerAction, STATUS } from '@/store/modules/player'
 import { isTempId, isEmpty } from './utils'
@@ -173,6 +174,15 @@ const registerPlaybackService = async() => {
   //   //   })
   //   // }
   //   // store.dispatch(playerAction.playNext())
+  })
+  TrackPlayer.addEventListener('playback-queue-ended', async() => {
+    // iOS 不加占位歌，真歌播完队列就空了，原生发 playback-queue-ended，
+    // 靠它自动下一首。安卓仍走占位歌那条路（切到占位歌时判空触发），
+    // 这里只处理 iOS，避免两边重复下一首。
+    if (Platform.OS != 'ios') return
+    if (global.lx.isPlayedStop) return
+    global.app_event.playerEnded()
+    global.app_event.playerEmptied()
   })
   // TrackPlayer.addEventListener('playback-queue-ended', async info => {
   //   // console.log('playback-queue-ended', info)

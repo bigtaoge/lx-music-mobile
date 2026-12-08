@@ -1,4 +1,5 @@
 import TrackPlayer, { State } from 'react-native-track-player'
+import { Platform } from 'react-native'
 import BackgroundTimer from 'react-native-background-timer'
 import { defaultUrl } from '@/config'
 // import { action as playerAction } from '@/store/modules/player'
@@ -65,18 +66,24 @@ const buildTracks = (musicInfo: LX.Player.PlayMusic, url?: LX.Player.Track['url'
       duration,
     })
   }
-  track.push({
-    id: `${mInfo.id}__//${Math.random()}__//default`,
-    url: defaultUrl,
-    title: mInfo.name || 'Unknow',
-    artist: mInfo.singer || 'Unknow',
-    album,
-    artwork,
-    musicId: mInfo.id,
-    lyric,
-    // original: { ...musicInfo },
-    duration: 0,
-  })
+  // iOS 有真歌就不加占位歌（参考 LX-Y 的做法）：占位歌会触发一整套问题——
+  // 切到占位歌就误判成空歌显示“播放完毕”，删旧歌时下标错位把在播的歌也删掉，
+  // setStop 跳下一条正好落在占位歌上又触发多余的自动下一首。iOS 只留真歌，
+  // 播完靠 playback-queue-ended 事件自动下一首。安卓保持原样。
+  if (!url || Platform.OS != 'ios') {
+    track.push({
+      id: `${mInfo.id}__//${Math.random()}__//default`,
+      url: defaultUrl,
+      title: mInfo.name || 'Unknow',
+      artist: mInfo.singer || 'Unknow',
+      album,
+      artwork,
+      musicId: mInfo.id,
+      lyric,
+      // original: { ...musicInfo },
+      duration: 0,
+    })
+  }
   return track
   // console.log('buildTrack', musicInfo.name, url)
 }
