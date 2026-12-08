@@ -1,11 +1,17 @@
 import { memo, useCallback, useRef, useEffect } from 'react'
-import { type LayoutChangeEvent, StyleSheet, View, StatusBar, Dimensions } from 'react-native'
+import { type LayoutChangeEvent, StyleSheet, View, StatusBar, Dimensions, SafeAreaView, Platform } from 'react-native'
 import commonState from '@/store/common/state'
 import settingState from '@/store/setting/state'
 import { setStatusbarHeight } from '@/core/common'
 import { windowSizeTools, getWindowSize } from '@/utils/windowSizeTools'
 
+// iOS 上 StatusBar.currentHeight 不存在（只有安卓有），所以原来在 iOS 上
+// statusbarHeight 恒为 0，顶栏没有上边距，直接顶到状态栏/灵动岛下面，点不到。
+// iOS 改用隐藏的 SafeAreaView 实测顶部安全区高度（无刘海 20 / 刘海 44 / 灵动岛 59）。
+const safeAreaTopRef = { current: 0 }
+
 const getStatusbarHeight = (winHeight: number, layoutHeight: number) => {
+  if (Platform.OS == 'ios') return safeAreaTopRef.current
   const height = (!settingState.setting['common.alwaysKeepStatusbarHeight'] &&
           parseFloat(winHeight.toFixed(2)) >= parseFloat(layoutHeight.toFixed(2)))
     ? 0
@@ -38,6 +44,18 @@ export default memo(() => {
       }
     })
   }, [])
+  // iOS：隐藏 SafeAreaView 里的子 View 的 layout.y 就是顶部安全区高度，
+  // 测到后更新 statusbarHeight，各页顶栏自动下移。
+  const handleSafeAreaLayout = useCallback(({ nativeEvent: { layout } }: LayoutChangeEvent) => {
+    const top = Math.round(layout.y)
+    if (top <= 0) return
+    safeAreaTopRef.current = top
+    if (currentHeightRef.current != top) {
+      currentHeightRef.current = top
+      setStatusbarHeight(top)
+    }
+  }, [])
+
   useEffect(() => {
     // let timeout: NodeJS.Timeout | null = null
     const subscription = Dimensions.addEventListener('change', () => {
@@ -67,6 +85,24 @@ export default memo(() => {
       global.state_event.off('configUpdated', handleSettingUpdate)
     }
   }, [])
-  return (<View style={StyleSheet.absoluteFill} onLayout={handleLayout} />)
+  return (
+    <>
+      <View style={StyleSheet.absoluteFill} onLayout={handleLayout} />
+      {Platform.OS == 'ios'
+        ? (
+          <SafeAreaView style={styles.iosMeasure} pointerEvents="none">
+            <View onLayout={handleSafeAreaLayout} />
+          </SafeAreaView>
+          )
+        : null}
+    </>
+  )
 }, () => true)
+
+const styles = StyleSheet.create({
+  iosMeasure: {
+    ...StyleSheet.absoluteFillObject,
+    opacity: 0,
+  },
+})
 
