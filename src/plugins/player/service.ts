@@ -118,7 +118,11 @@ const registerPlaybackService = async() => {
     if (global.lx.isPlayedStop) return handleExitApp('Timeout Exit')
 
     // console.log('global.lx.playerTrackId====>', global.lx.playerTrackId)
-    if (isEmpty()) {
+    // 切歌判空只在非 iOS 跑（LX-Y、skyhc 都是这么做的）：iOS 不加占位歌，
+    // 切歌中途 getCurrentTrackId() 一取不到就误判成空歌，直接暂停并触发
+    // “播放完毕”再自动下一首——待播的歌还没开始就显示已播完、多首歌来回乱切，
+    // 都是这个误判闹的。iOS 的自动下一首走 playback-queue-ended。
+    if (Platform.OS != 'ios' && isEmpty()) {
       // console.log('====TEMP PAUSE====')
       await TrackPlayer.pause()
       global.app_event.playerPause()

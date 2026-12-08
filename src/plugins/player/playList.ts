@@ -208,6 +208,9 @@ const handlePlayMusic = async(musicInfo: LX.Player.PlayMusic, url: string, time:
       if (removeCount > 0) {
         const indexesToRemove = Array.from({ length: removeCount }, (_, i) => i)
           .filter(i => i !== currentIndex)
+          // 必须从大到小删：原生 remove 是按顺序一个一个删的，删掉下标 0 后面
+          // 的下标全往前挪一位，再删下标 1 删到的就是原来下标 2 那首。
+          .sort((a, b) => b - a)
         if (indexesToRemove.length > 0) {
           await TrackPlayer.remove(indexesToRemove)
           // 删完直接用原生队列重建本地 list，不再按数量 splice：
