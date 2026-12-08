@@ -180,7 +180,21 @@ const handlePlayMusic = async(musicInfo: LX.Player.PlayMusic, url: string, time:
   }
 
   if (queue.length > 2) {
-    void TrackPlayer.remove(Array(queue.length - 2).fill(null).map((_, i) => i)).then(() => list.splice(0, list.length - 2))
+    // 删旧歌必须等它完成再走：之前用 void 丢出去不管，和切歌/播完事件抢同一个队列，
+    // 下标一错位 iOS 原生层就会越界闪退。改成 await，并用最新队列重算下标，跳过当前在播的。
+    try {
+      const freshQueue = await TrackPlayer.getQueue() as LX.Player.Track[]
+      const currentIndex = await TrackPlayer.getCurrentTrack()
+      const removeCount = freshQueue.length - 2
+      if (removeCount > 0) {
+        const indexesToRemove = Array.from({ length: removeCount }, (_, i) => i)
+          .filter(i => i !== currentIndex)
+        if (indexesToRemove.length > 0) {
+          await TrackPlayer.remove(indexesToRemove)
+          list.splice(0, indexesToRemove.length)
+        }
+      }
+    } catch {}
   }
 }
 let playPromise = Promise.resolve()
