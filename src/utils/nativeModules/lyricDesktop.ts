@@ -1,6 +1,13 @@
 import { NativeModules, NativeEventEmitter } from 'react-native'
 
-const { LyricModule } = NativeModules
+const { LyricModule: NativeLyricModule } = NativeModules
+
+// iOS 上没有桌面歌词原生模块（LyricModule 是安卓专用的悬浮歌词），
+// NativeModules.LyricModule 为空。缺失时用空壳代替：所有方法都是空操作，
+// 这样初始化时调用桌面歌词也不会让 App 崩溃。
+const LyricModule = NativeLyricModule ?? new Proxy({}, {
+  get: () => async() => {},
+})
 
 // export const themes = [
 //   { id: 'green', value: '#07c556' },
@@ -218,6 +225,8 @@ export const openOverlayPermissionActivity = async(): Promise<void> => {
 }
 
 export const onPositionChange = (handler: (position: { x: number, y: number }) => void): () => void => {
+  // iOS 上无原生模块时不注册事件监听，直接返回空的取消函数。
+  if (!NativeLyricModule) return () => {}
   // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
   const eventEmitter = new NativeEventEmitter(LyricModule)
   const eventListener = eventEmitter.addListener('set-position', event => {
@@ -230,6 +239,8 @@ export const onPositionChange = (handler: (position: { x: number, y: number }) =
 }
 
 export const onLyricLinePlay = (handler: (lineInfo: { text: string, extendedLyrics: string[] }) => void): () => void => {
+  // iOS 上无原生模块时不注册事件监听，直接返回空的取消函数。
+  if (!NativeLyricModule) return () => {}
   // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
   const eventEmitter = new NativeEventEmitter(LyricModule)
   const eventListener = eventEmitter.addListener('lyric-line-play', event => {
