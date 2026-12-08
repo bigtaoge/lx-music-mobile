@@ -114,13 +114,21 @@ const buildTracks = (musicInfo: LX.Player.PlayMusic, url?: LX.Player.Track['url'
 export const isTempTrack = (trackId: string) => /\/\/default$/.test(trackId)
 
 
+// 注意：一定直接读原生队列，不要读本地 list。
+// 本地 list 和原生队列一旦错位（删歌时 splice 的位置对不上在播那首），
+// 这里就会取到错的 id 甚至 undefined，service 那边 isEmpty() 判成空，
+// 直接暂停并显示“播放完毕”，歌明明能播也被掐掉。
 export const getCurrentTrackId = async() => {
   const currentTrackIndex = await TrackPlayer.getCurrentTrack()
-  return list[currentTrackIndex]?.id
+  if (currentTrackIndex == null) return undefined
+  const queue = await TrackPlayer.getQueue() as LX.Player.Track[]
+  return queue[currentTrackIndex]?.id
 }
 export const getCurrentTrack = async() => {
   const currentTrackIndex = await TrackPlayer.getCurrentTrack()
-  return list[currentTrackIndex]
+  if (currentTrackIndex == null) return undefined
+  const queue = await TrackPlayer.getQueue() as LX.Player.Track[]
+  return queue[currentTrackIndex]
 }
 
 export const updateMetaData = async(musicInfo: LX.Player.MusicInfo, isPlay: boolean, force = false) => {
@@ -195,12 +203,13 @@ const handlePlayMusic = async(musicInfo: LX.Player.PlayMusic, url: string, time:
           .filter(i => i !== currentIndex)
         if (indexesToRemove.length > 0) {
           await TrackPlayer.remove(indexesToRemove)
-          // 按实际删掉的数量同步本地 list，不能直接按要删的数量 splice：
-          // 原生层会跳过在播的那首，实际删的可能比要删的少，直接 splice 会把 list 和队列错位，
-          // 下次取歌就取到错的、甚至取到空，播放器就显示“播放完毕”播不了。
+          // 删完直接用原生队列重建本地 list，不再按数量 splice：
+          // 原生层会跳过在播的那首，实际删的位置和数量都和“前面 N 个”对不上，
+          // 按数量 splice 一定会把 list 和队列错位，下次取歌就取到错的甚至取到空，
+          // service 那边 isEmpty() 判成空，歌就显示“播放完毕”播不了。
           const newQueue = await TrackPlayer.getQueue() as LX.Player.Track[]
-          const actuallyRemoved = freshQueue.length - newQueue.length
-          if (actuallyRemoved > 0) list.splice(0, actuallyRemoved)
+          list.length = 0
+          list.push(...newQueue)
         }
       }
     } catch {}
