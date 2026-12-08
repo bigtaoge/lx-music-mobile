@@ -23,7 +23,12 @@ export const hideModal = (componentId: string) => {
 export const checkUpdate = async() => {
   // iOS 不走官方的更新通道：它下的是安卓 APK，装不上，弹了也是白弹，直接关掉。
   // 想升上游新版要改 fork + 重打 iOS 补丁 + 重新打包，不是点提示能成的。
-  if (Platform.OS == 'ios') return
+  // 注意：初始 status 就是 'checking'，只 return 会让设置页永远卡在“检查更新中”，
+  // 所以这里直接标为已是最新，设置页就显示“已是最新版本”不再转圈。
+  if (Platform.OS == 'ios') {
+    versionActions.setVersionInfo({ status: 'idle', isLatest: true, isUnknown: false })
+    return
+  }
   versionActions.setVersionInfo({ status: 'checking' })
   let versionInfo: InitState['versionInfo'] = { ...versionState.versionInfo }
   try {
