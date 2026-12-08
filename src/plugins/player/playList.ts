@@ -268,14 +268,38 @@ const updateMetaInfo = async(mInfo: LX.Player.MusicInfo) => {
   // 但 track-player 的 JS 包装层会把第 2 个参数 playing 也传给原生，
   // iOS 桥接层取第 4 个参数时越界闪退（index 3 beyond bounds [0..2]）。
   // 这里只传 metadata，playing 状态由播放器自己维护，不用传。
-  await TrackPlayer.updateNowPlayingMetadata({
-    title,
-    artist,
-    album: mInfo.album ?? undefined,
-    artwork,
-    duration: state.prevDuration || 0,
-    lyric: getCurrentFullLyric(mInfo.id),
-  })
+  // iOS 上按 LX-Y/skyhc 的格式：标题永远是歌名，当前歌词放 artist，
+  // album 置空；否则灵动岛/锁屏会把歌词行当歌名、或显示成上一首。
+  // 再按 [0, 160, 420, 900]ms 错峰重发一次，防止切歌瞬间原生用旧轨道
+  // 信息把这次更新盖掉（仍是同一首才重发，切走就不发了）。
+  const nowPlayingMetadata = Platform.OS == 'ios'
+    ? {
+        title: mInfo.name ?? 'Unknow',
+        artist: playerState.lastLyric ?? mInfo.singer ?? '',
+        album: '',
+        artwork,
+        duration: state.prevDuration || 0,
+        lyric: getCurrentFullLyric(mInfo.id),
+      }
+    : {
+        title,
+        artist,
+        album: mInfo.album ?? undefined,
+        artwork,
+        duration: state.prevDuration || 0,
+        lyric: getCurrentFullLyric(mInfo.id),
+      }
+  await TrackPlayer.updateNowPlayingMetadata(nowPlayingMetadata)
+  if (Platform.OS == 'ios') {
+    const musicId = mInfo.id
+    for (const delay of [160, 420, 900]) {
+      setTimeout(() => {
+        if (playerState.musicInfo.id == musicId) {
+          void TrackPlayer.updateNowPlayingMetadata(nowPlayingMetadata)
+        }
+      }, delay)
+    }
+  }
 }
 
 

@@ -157,6 +157,19 @@ export const setResource = (musicInfo: LX.Player.PlayMusic, url: string, duratio
 export const setPlay = async() => TrackPlayer.play()
 export const getPosition = async() => TrackPlayer.getPosition()
 export const getDuration = async() => TrackPlayer.getDuration()
+
+// iOS 上 JS 包装层读到的进度可能滞后/不准，快进后 UI 会弹回旧位置、
+// 歌词起跑位置也不对。像 skyhc 那样直接读原生模块的 getPosition，
+// 拿到的是 AVPlayer 的真实时钟。非 iOS 保持原样。
+export const getAccuratePosition = async(): Promise<number> => {
+  if (Platform.OS == 'ios') {
+    const NativeTrackPlayerModule = (NativeModules as any).TrackPlayerModule as { getPosition?: () => Promise<number> } | undefined
+    if (typeof NativeTrackPlayerModule?.getPosition == 'function') {
+      return NativeTrackPlayerModule.getPosition()
+    }
+  }
+  return TrackPlayer.getPosition()
+}
 export const setStop = async() => {
   await TrackPlayer.stop()
   // 注意：不要在这里 skipToNext。队列里每首歌后面都跟一条占位歌，
