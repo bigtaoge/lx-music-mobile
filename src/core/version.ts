@@ -4,6 +4,7 @@ import versionActions from '@/store/version/action'
 import versionState, { type InitState } from '@/store/version/state'
 import { getIgnoreVersion, getIgnoreVersionFailTipTime, saveIgnoreVersion, saveIgnoreVersionFailTipTime } from '@/utils/data'
 import { showVersionModal } from '@/navigation'
+import { Platform } from 'react-native'
 import { Navigation } from 'react-native-navigation'
 import { toast } from '@/utils/tools'
 
@@ -20,6 +21,9 @@ export const hideModal = (componentId: string) => {
 }
 
 export const checkUpdate = async() => {
+  // iOS 不走官方的更新通道：它下的是安卓 APK，装不上，弹了也是白弹，直接关掉。
+  // 想升上游新版要改 fork + 重打 iOS 补丁 + 重新打包，不是点提示能成的。
+  if (Platform.OS == 'ios') return
   versionActions.setVersionInfo({ status: 'checking' })
   let versionInfo: InitState['versionInfo'] = { ...versionState.versionInfo }
   try {
