@@ -56,9 +56,15 @@ export const TEMP_FILE_PATH = temporaryDirectoryPath + '/tempFile'
 //   // return windowSize
 // }
 
-export const checkStoragePermissions = async() => PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE)
+export const checkStoragePermissions = async() => {
+  // iOS 没有 PermissionsAndroid，应用沙盒内读写不需要运行时授权，直接视为已授权
+  if (Platform.OS == 'ios') return true
+  return PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE)
+}
 
 export const requestStoragePermission = async() => {
+  // iOS 没有存储运行时权限，直接视为已授权
+  if (Platform.OS == 'ios') return true
   const isGranted = await checkStoragePermissions()
   if (isGranted) return isGranted
 
@@ -105,6 +111,12 @@ export const requestStoragePermission = async() => {
  * @param position 位置
  */
 export const toast = (message: string, duration: 'long' | 'short' = 'short', position: 'top' | 'center' | 'bottom' = 'bottom') => {
+  // iOS 没有 ToastAndroid，直接调会报 undefined is not a function。
+  // 走 app_event.showToast，由挂在 PageContent 里的 Toast 组件显示。
+  if (Platform.OS == 'ios') {
+    global.app_event.showToast(message, duration, position)
+    return
+  }
   let _duration
   switch (duration) {
     case 'long':
