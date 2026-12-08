@@ -159,7 +159,11 @@ export const getPosition = async() => TrackPlayer.getPosition()
 export const getDuration = async() => TrackPlayer.getDuration()
 export const setStop = async() => {
   await TrackPlayer.stop()
-  if (!isEmpty()) await TrackPlayer.skipToNext()
+  // 注意：不要在这里 skipToNext。队列里每首歌后面都跟一条占位歌，
+  // 停下后跳到下一条正好落在占位歌上，service 那边一判是空歌就
+  // 触发“播放完毕”再自动下一首——点第二首歌时这条 spurious 的
+  // 自动下一首会跟正常点歌抢，把歌切走甚至停掉，只能播一首。
+  // 切歌时 handlePlayMusic 本来就会 skip 到新歌，不需要这里跳。
 }
 export const setLoop = async(loop: boolean) => TrackPlayer.setRepeatMode(loop ? RepeatMode.Off : RepeatMode.Track)
 
