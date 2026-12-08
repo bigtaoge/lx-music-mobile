@@ -191,7 +191,12 @@ const handlePlayMusic = async(musicInfo: LX.Player.PlayMusic, url: string, time:
           .filter(i => i !== currentIndex)
         if (indexesToRemove.length > 0) {
           await TrackPlayer.remove(indexesToRemove)
-          list.splice(0, indexesToRemove.length)
+          // 按实际删掉的数量同步本地 list，不能直接按要删的数量 splice：
+          // 原生层会跳过在播的那首，实际删的可能比要删的少，直接 splice 会把 list 和队列错位，
+          // 下次取歌就取到错的、甚至取到空，播放器就显示“播放完毕”播不了。
+          const newQueue = await TrackPlayer.getQueue() as LX.Player.Track[]
+          const actuallyRemoved = freshQueue.length - newQueue.length
+          if (actuallyRemoved > 0) list.splice(0, actuallyRemoved)
         }
       }
     } catch {}
