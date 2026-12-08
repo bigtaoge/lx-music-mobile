@@ -241,6 +241,10 @@ const updateMetaInfo = async(mInfo: LX.Player.MusicInfo) => {
     title = playerState.lastLyric
     artist = `${mInfo.name}${mInfo.singer ? ` - ${mInfo.singer}` : ''}`
   }
+  // 注意：iOS 原生 updateNowPlayingMetadata 只收 1 个参数（metadata），
+  // 但 track-player 的 JS 包装层会把第 2 个参数 playing 也传给原生，
+  // iOS 桥接层取第 4 个参数时越界闪退（index 3 beyond bounds [0..2]）。
+  // 这里只传 metadata，playing 状态由播放器自己维护，不用传。
   await TrackPlayer.updateNowPlayingMetadata({
     title,
     artist,
@@ -248,7 +252,7 @@ const updateMetaInfo = async(mInfo: LX.Player.MusicInfo) => {
     artwork,
     duration: state.prevDuration || 0,
     lyric: getCurrentFullLyric(mInfo.id),
-  }, state.isPlaying)
+  })
 }
 
 
