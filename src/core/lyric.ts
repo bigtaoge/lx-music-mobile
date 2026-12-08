@@ -15,7 +15,7 @@ import {
   toggleDesktopLyricTranslation,
   toggleDesktopLyricRoma,
 } from '@/core/desktopLyric'
-import { getPosition } from '@/plugins/player'
+import { getPosition, getAccuratePosition } from '@/plugins/player'
 import playerState from '@/store/player/state'
 import settingState from '@/store/setting/state'
 import { updateNowPlayingTitles } from '@/plugins/player/utils'
@@ -75,7 +75,7 @@ export const setPlaybackRate = async(playbackRate: number) => {
   await setDesktopLyricPlaybackRate(playbackRate)
   if (playerState.isPlay) {
     setTimeout(() => {
-      void getPosition().then((position) => {
+      void getAccuratePosition().then((position) => {
         handlePlay(position * 1000)
       })
     })
@@ -103,7 +103,7 @@ export const toggleRoma = async(isShowLyricRoma: boolean) => {
 }
 
 export const play = () => {
-  void getPosition().then((position) => {
+  void getAccuratePosition().then((position) => {
     handlePlay(position * 1000)
   })
 }
