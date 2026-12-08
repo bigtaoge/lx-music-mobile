@@ -38,11 +38,16 @@ def lx_patch_swift_audio_seek(installer)
     return
   end
 
+  # SwiftAudioEx 0.14.7 只有 seek(to:)，没有 seek(by:)；delegate 的 seekTo 参数是 Int
+  # 不是 Double；也没有 timeToSeekToAfterLoading，只有 _initialTime。
+  # 旧补丁按 seek(by:) 定位所以永远跳过（pattern not found），快进也就一直不准。
+  # 这里只替换 seek(to:) 本体：没加载出来时用 _initialTime 暂存，加载好后零容差精确定位，
+  # 落点差 0.2s 以上自动再 seek 一次。
   replacement = <<~'SWIFT'
     func seek(to seconds: TimeInterval) {
         // if the player is loading then we need to defer seeking until it's ready.
         if (avPlayer.currentItem == nil) {
-            timeToSeekToAfterLoading = seconds
+            _initialTime = seconds
         } else {
             let time = CMTimeMakeWithSeconds(seconds, preferredTimescale: CMTimeScale(NSEC_PER_SEC))
             let performSeek = { [weak self] (completion: @escaping (Bool) -> Void) in
@@ -60,22 +65,20 @@ def lx_patch_swift_audio_seek(installer)
                 if finished && !currentTime.isNaN && abs(currentTime - seconds) > 0.2 {
                     performSeek { [weak self] retryFinished in
                         guard let self = self else { return }
-                        self.delegate?.AVWrapper(seekTo: Double(seconds), didFinish: retryFinished)
+                        self.delegate?.AVWrapper(seekTo: Int(seconds), didFinish: retryFinished)
                     }
                     return
                 }
-                self.delegate?.AVWrapper(seekTo: Double(seconds), didFinish: finished)
+                self.delegate?.AVWrapper(seekTo: Int(seconds), didFinish: finished)
             }
         }
     }
-
-    func seek(by seconds: TimeInterval) {
   SWIFT
 
   source = File.binread(wrapper_path)
   return if source.include?(replacement.strip)
 
-  patched = source.gsub(/func seek\(to seconds: TimeInterval\) \{.*?func seek\(by seconds: TimeInterval\) \{/m, replacement)
+  patched = source.sub(/    func seek\(to seconds: TimeInterval\) \{.*?\n     \}\n/m, replacement)
   if patched == source
     Pod::UI.puts "Skip SwiftAudio seek patch: pattern not found in #{wrapper_path}".yellow
     return
