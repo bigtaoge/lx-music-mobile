@@ -163,6 +163,13 @@ export class AppEvent extends Event {
   }
 
   /**
+   * iOS toast（iOS 没有 ToastAndroid，走这个事件由 Toast 组件显示）
+   */
+  showToast(message: string, duration: 'long' | 'short' = 'short', position: 'top' | 'center' | 'bottom' = 'bottom') {
+    this.emit('showToast', message, duration, position)
+  }
+
+  /**
    * 搜索类型改变事件
    * @param type
    */
