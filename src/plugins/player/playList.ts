@@ -55,6 +55,10 @@ const buildTracks = (musicInfo: LX.Player.PlayMusic, url?: LX.Player.Track['url'
       album,
       artwork,
       userAgent: defaultUserAgent,
+      // iOS 原生只认 headers，不认 userAgent：不带浏览器 UA 去请求音乐地址，
+      // 各平台 CDN 会直接拒绝（403），歌一加进来就马上结束、显示“播放完毕”，
+      // 点几首就几首来回闪。把 UA 放进 headers，iOS 的 AVPlayer 才会带着它去请求。
+      headers: { 'User-Agent': defaultUserAgent },
       musicId: mInfo.id,
       lyric,
       // original: { ...musicInfo },
