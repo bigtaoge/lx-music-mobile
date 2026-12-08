@@ -121,12 +121,13 @@ export const toggleRoma = (isShow: boolean) => {
   lrcTools.setLyric()
 }
 export const play = (time?: number) => {
-  // 调用方统一传入【毫秒】（lrc-file-parser 的语义）。
-  // 改为【纯镜像】语义：仅把当前行锚到指定音频位置，不再启动 lrc-file-parser
-  // 内部 ticker——避免歌词时钟脱离音频真实位置自行走字（缓冲/卡顿/JS 线程繁忙
-  // 时 ticker 与音频脱节，表现为“歌词跑在音频前面”）。真正的前进由 playProgress
-  // 的 250ms 重锚循环驱动，歌词行永远等于音频真实位置（⑩ 绝对同步）。
-  syncToTime(time ?? 0, true)
+  // 恢复官方的 ticker 驱动：lrc.play(time) 启动 lrc-file-parser 内部计时器，
+  // 歌词逐行前进。之前改成的“纯镜像”只调 syncToTime 锚一次，注释说的
+  // “playProgress 250ms 重锚循环”根本不存在（playProgress 只有 1 秒轮询，
+  // 且只更新进度条、不推歌词），所以歌词锚到第一行就再也不动。
+  // 用 ensureLrc() 而不用 lrc!，保持之前防崩的空安全。
+  lrcTools.isPlay = true
+  lrcTools.ensureLrc()?.play(time ?? 0)
 }
 export const pause = () => {
   // console.log('pause')
