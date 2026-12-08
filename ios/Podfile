@@ -155,6 +155,10 @@ def lx_patch_trackplayer_queue_index(installer)
 # updateNowPlayingMetadata：JS 包装层传 2 个参数（metadata + playing），
 # 但 iOS 原生方法只声明了 1 个（metadata），桥接层取第 4 个参数时越界闪退。
 # 给原生方法加一个可忽略的 playing 参数，让它收下 2 个参数不再崩。
+
+  File.binwrite(rntp_path, patched)
+  Pod::UI.puts "Patched TrackPlayer queue index: #{rntp_path}".green
+end
 def lx_patch_trackplayer_nowplaying(installer)
   podfile_dir = File.dirname(File.expand_path(__FILE__))
   rntp_dir = File.join(podfile_dir, '..', 'node_modules', 'react-native-track-player', 'ios', 'RNTrackPlayer')
@@ -178,10 +182,12 @@ def lx_patch_trackplayer_nowplaying(installer)
     Pod::UI.puts 'Skip TrackPlayer nowplaying bridge patch: pattern not found'.yellow
   end
 
-  # 2) Swift 实现：收下 playing 参数（忽略不用）
+  # 2) Swift 实现：收下 playing 参数（忽略不用），并补 resolve(NSNull())。
+  # 原生方法从不调 resolve，JS 端 await 永远挂起，后续锁屏更新排队卡住，
+  # 灵动岛/锁屏也就一直显示旧歌。补上 resolve 让每次更新都正常返回。
   swift = File.binread(swift_path)
-  old_swift = "@objc(updateNowPlayingMetadata:resolver:rejecter:)\n    public func updateNowPlayingMetadata(metadata: [String: Any], resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {"
-  new_swift = "@objc(updateNowPlayingMetadata:playing:resolver:rejecter:)\n    public func updateNowPlayingMetadata(metadata: [String: Any], playing: NSNumber?, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {"
+  old_swift = "@objc(updateNowPlayingMetadata:resolver:rejecter:)\n    public func updateNowPlayingMetadata(metadata: [String: Any], resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {\n        Metadata.update(for: player, with: metadata)\n    }"
+  new_swift = "@objc(updateNowPlayingMetadata:playing:resolver:rejecter:)\n    public func updateNowPlayingMetadata(metadata: [String: Any], playing: NSNumber?, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {\n        Metadata.update(for: player, with: metadata)\n        resolve(NSNull())\n    }"
   if swift.include?(new_swift)
     Pod::UI.puts 'TrackPlayer nowplaying swift already patched'.yellow
   elsif swift.include?(old_swift)
@@ -192,9 +198,6 @@ def lx_patch_trackplayer_nowplaying(installer)
   end
 end
 
-  File.binwrite(rntp_path, patched)
-  Pod::UI.puts "Patched TrackPlayer queue index: #{rntp_path}".green
-end
 
 target 'LxMusicMobile' do
   config = use_native_modules!
