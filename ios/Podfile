@@ -117,6 +117,36 @@ def lx_patch_swift_audio_player_access(installer)
   Pod::UI.puts "Patched SwiftAudio queued player access: #{queued_player_path}".green
 end
 
+
+def lx_patch_trackplayer_queue_index(installer)
+  rntp_path = Dir.glob(File.join(installer.sandbox.root.to_s, '**', 'RNTrackPlayer.swift'))
+    .find { |file| file.include?('RNTrackPlayer') }
+
+  unless rntp_path
+    Pod::UI.puts 'Skip TrackPlayer queue index patch: RNTrackPlayer.swift not found'.yellow
+    return
+  end
+
+  source = File.binread(rntp_path)
+
+  # handleAudioPlayerQueueIndexChange 里 player.items[nextIndex] 没有越界检查，
+  # 队列被删歌/切歌时 nextIndex 可能超出 items 范围，iOS 会报
+  # -[__NSArrayM objectAtIndexedSubscript:]: index N beyond bounds
+  # 播放几秒后闪退就是这个。加守卫，越界就当非直播流处理。
+  old_code = "if let nextIndex = nextIndex {\n            let track = player.items[nextIndex]"
+  new_code = "if let nextIndex = nextIndex, nextIndex >= 0, nextIndex < player.items.count {\n            let track = player.items[nextIndex]"
+  return if source.include?(new_code.strip)
+
+  patched = source.sub(old_code, new_code)
+  if patched == source
+    Pod::UI.puts "Skip TrackPlayer queue index patch: pattern not found in #{rntp_path}".yellow
+    return
+  end
+
+  File.binwrite(rntp_path, patched)
+  Pod::UI.puts "Patched TrackPlayer queue index: #{rntp_path}".green
+end
+
 target 'LxMusicMobile' do
   config = use_native_modules!
 
@@ -147,6 +177,7 @@ target 'LxMusicMobile' do
     # 播放器 seek 精度修复 + 暴露当前播放项（iOS 后台/锁屏必需）
     lx_patch_swift_audio_seek(installer)
     lx_patch_swift_audio_player_access(installer)
+    lx_patch_trackplayer_queue_index(installer)
 
     # 统一各 Pod 的最低 iOS 版本，避免部署目标不一致导致编译失败
     installer.pods_project.targets.each do |target|
