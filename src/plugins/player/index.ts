@@ -63,6 +63,8 @@ export {
   setStop,
   resetPlay,
   getPosition,
+  getAccuratePosition,
+  getAccurateDuration,
   updateMetaData,
   onStateChange,
   isEmpty,

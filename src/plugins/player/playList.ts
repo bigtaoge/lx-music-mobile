@@ -289,13 +289,13 @@ const updateMetaInfo = async(mInfo: LX.Player.MusicInfo) => {
         duration: state.prevDuration || 0,
         lyric: getCurrentFullLyric(mInfo.id),
       }
-  await TrackPlayer.updateNowPlayingMetadata(nowPlayingMetadata)
+  await TrackPlayer.updateNowPlayingMetadata(nowPlayingMetadata, state.isPlaying)
   if (Platform.OS == 'ios') {
     const musicId = mInfo.id
     for (const delay of [160, 420, 900]) {
       setTimeout(() => {
         if (playerState.musicInfo.id == musicId) {
-          void TrackPlayer.updateNowPlayingMetadata(nowPlayingMetadata)
+          void TrackPlayer.updateNowPlayingMetadata(nowPlayingMetadata, state.isPlaying)
         }
       }, delay)
     }

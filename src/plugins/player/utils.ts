@@ -1,4 +1,5 @@
 import TrackPlayer, { Capability, Event, RepeatMode, State } from 'react-native-track-player'
+import { NativeModules, Platform } from 'react-native'
 import BackgroundTimer from 'react-native-background-timer'
 import { playMusic as handlePlayMusic } from './playList'
 import { existsFile, moveFile, privateStorageDirectoryPath, temporaryDirectoryPath } from '@/utils/fs'
@@ -158,17 +159,29 @@ export const setPlay = async() => TrackPlayer.play()
 export const getPosition = async() => TrackPlayer.getPosition()
 export const getDuration = async() => TrackPlayer.getDuration()
 
-// iOS 上 JS 包装层读到的进度可能滞后/不准，快进后 UI 会弹回旧位置、
-// 歌词起跑位置也不对。像 skyhc 那样直接读原生模块的 getPosition，
-// 拿到的是 AVPlayer 的真实时钟。非 iOS 保持原样。
+// iOS 上 JS 包装层读到的进度/时长是错的：原生 getPosition/getDuration
+// 返回的是秒（AVPlayer.currentTime().seconds），但包装层又除以 1000，
+// 结果变成秒/1000，进度和总时长都显示 00:00，歌词起跑也错。
+// 像 skyhc 那样直接读原生模块，拿到 AVPlayer 的真实时钟（秒），不经过
+// 包装层的 /1000。非 iOS 保持原样。
 export const getAccuratePosition = async(): Promise<number> => {
   if (Platform.OS == 'ios') {
-    const NativeTrackPlayerModule = (NativeModules as any).TrackPlayerModule as { getPosition?: () => Promise<number> } | undefined
+    const NativeTrackPlayerModule = NativeModules.TrackPlayerModule as { getPosition?: () => Promise<number> } | undefined
     if (typeof NativeTrackPlayerModule?.getPosition == 'function') {
       return NativeTrackPlayerModule.getPosition()
     }
   }
   return TrackPlayer.getPosition()
+}
+
+export const getAccurateDuration = async(): Promise<number> => {
+  if (Platform.OS == 'ios') {
+    const NativeTrackPlayerModule = NativeModules.TrackPlayerModule as { getDuration?: () => Promise<number> } | undefined
+    if (typeof NativeTrackPlayerModule?.getDuration == 'function') {
+      return NativeTrackPlayerModule.getDuration()
+    }
+  }
+  return TrackPlayer.getDuration()
 }
 export const setStop = async() => {
   await TrackPlayer.stop()
