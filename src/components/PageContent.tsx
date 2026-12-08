@@ -7,6 +7,7 @@ import { useMemo } from 'react'
 import { scaleSizeAbsHR } from '@/utils/pixelRatio'
 import { defaultHeaders } from './common/Image'
 import SizeView from './SizeView'
+import Toast from './common/Toast'
 import { useBgPic } from '@/store/common/hook'
 
 interface Props {
@@ -74,6 +75,7 @@ export default ({ children }: Props) => {
     <>
       <SizeView />
       {pic ? picComponent : themeComponent}
+      <Toast />
     </>
   )
 }
