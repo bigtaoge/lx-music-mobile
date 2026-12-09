@@ -9,8 +9,10 @@ import { createStyle } from '@/utils/tools'
 // 数据直接复用歌词页那套 hook（useLrcSet 全量行 + useLrcPlay 当前行），不用另起订阅。
 // 没歌词时也占着同样的高度，封面不会上下跳。
 
-const FONT_SIZE = 15
-const LINE_HEIGHT = 22
+const FONT_SIZE = 16
+const ACTIVE_FONT_SIZE = 18
+const LINE_HEIGHT = 23
+const ACTIVE_LINE_HEIGHT = 26
 
 export default memo(() => {
   const lines = useLrcSet()
@@ -32,12 +34,16 @@ export default memo(() => {
       {showLines.map((item, index) => (
         <AnimatedColorText
           key={index}
-          style={styles.lineText}
+          style={{
+            ...styles.lineText,
+            lineHeight: item.active ? ACTIVE_LINE_HEIGHT : LINE_HEIGHT,
+            fontWeight: item.active ? '600' : '400',
+          }}
           textBreakStrategy="simple"
           numberOfLines={1}
           color={item.active ? theme['c-primary'] : theme['c-350']}
           opacity={item.active ? 1 : 0.6}
-          size={FONT_SIZE}
+          size={item.active ? ACTIVE_FONT_SIZE : FONT_SIZE}
         >{item.text}</AnimatedColorText>
       ))}
     </View>
@@ -47,13 +53,12 @@ export default memo(() => {
 const styles = createStyle({
   container: {
     alignSelf: 'stretch',
-    height: LINE_HEIGHT * 3 + 12,
+    height: LINE_HEIGHT * 2 + ACTIVE_LINE_HEIGHT + 12,
     paddingTop: 12,
     paddingHorizontal: 20,
     justifyContent: 'center',
   },
   lineText: {
     textAlign: 'center',
-    lineHeight: LINE_HEIGHT,
   },
 })
