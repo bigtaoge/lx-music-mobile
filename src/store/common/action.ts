@@ -12,6 +12,11 @@ export default {
     state.statusbarHeight = size
     global.state_event.statusbarHeightUpdated(size)
   },
+  setSafeAreaBottomHeight(size: number) {
+    if (state.safeAreaBottomHeight == size) return
+    state.safeAreaBottomHeight = size
+    global.state_event.safeAreaBottomHeightUpdated(size)
+  },
   setComponentId(name: COMPONENT_IDS, id: string) {
     state.componentIds[name] = id
     global.state_event.componentIdsUpdated({ ...state.componentIds })

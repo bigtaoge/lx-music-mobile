@@ -28,6 +28,19 @@ export const useStatusbarHeight = () => {
   return value
 }
 
+export const useSafeAreaBottomHeight = () => {
+  const [value, update] = useState(state.safeAreaBottomHeight)
+
+  useEffect(() => {
+    global.state_event.on('safeAreaBottomHeightUpdated', update)
+    return () => {
+      global.state_event.off('safeAreaBottomHeightUpdated', update)
+    }
+  }, [])
+
+  return value
+}
+
 export const useComponentIds = () => {
   const [value, update] = useState(state.componentIds)
 
