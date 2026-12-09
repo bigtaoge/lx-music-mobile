@@ -1,5 +1,5 @@
 import { memo } from 'react'
-import { ScrollView, TouchableOpacity, View } from 'react-native'
+import { Platform, ScrollView, TouchableOpacity, View } from 'react-native'
 import { useNavActiveId, useStatusbarHeight } from '@/store/common/hook'
 import { useTheme } from '@/store/theme/hook'
 import { Icon } from '@/components/common/Icon'
@@ -140,7 +140,8 @@ export default memo(() => {
         showBackBtn ? <MenuItem id="back_home" icon="home" onPress={handlePress} /> : null
       }
       {
-        showExitBtn ? <MenuItem id="nav_exit" icon="exit2" onPress={handlePress} /> : null
+        // iOS 没有“退出应用”的概念（BackHandler.exitApp 是 no-op），不显示该项
+        showExitBtn && Platform.OS != 'ios' ? <MenuItem id="nav_exit" icon="exit2" onPress={handlePress} /> : null
       }
     </View>
   )
