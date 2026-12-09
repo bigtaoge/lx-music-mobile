@@ -8,6 +8,7 @@ import PlayInfo from './components/PlayInfo'
 import ControlBtn from './components/ControlBtn'
 import { createStyle } from '@/utils/tools'
 // import { useSettingValue } from '@/store/setting/hook'
+import { useSafeAreaBottomHeight } from '@/store/common/hook'
 import { useTheme } from '@/store/theme/hook'
 import { useSettingValue } from '@/store/setting/hook'
 
@@ -17,9 +18,12 @@ export default memo(({ isHome = false }: { isHome?: boolean }) => {
   const { keyboardShown } = useKeyboard()
   const theme = useTheme()
   const autoHidePlayBar = useSettingValue('common.autoHidePlayBar')
+  // iOS 底部安全区（带 Home Indicator 的 iPhone 是 34），迷你播放条整体上抬，
+  // 不然进度条和时间会被 Home Indicator 盖住、贴着屏幕底边被切掉
+  const safeAreaBottomHeight = useSafeAreaBottomHeight()
 
   const playerComponent = useMemo(() => (
-    <View style={{ ...styles.container, backgroundColor: theme['c-content-background'] }}>
+    <View style={{ ...styles.container, backgroundColor: theme['c-content-background'], paddingBottom: 5 + safeAreaBottomHeight }}>
       <Pic isHome={isHome} />
       <View style={styles.center}>
         <Title isHome={isHome} />
@@ -32,7 +36,7 @@ export default memo(({ isHome = false }: { isHome?: boolean }) => {
         <ControlBtn />
       </View>
     </View>
-  ), [theme, isHome])
+  ), [theme, isHome, safeAreaBottomHeight])
 
   // console.log('render pb')
 
