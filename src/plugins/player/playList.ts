@@ -1,5 +1,5 @@
 import TrackPlayer, { State } from 'react-native-track-player'
-import { Platform } from 'react-native'
+import { NativeModules, Platform } from 'react-native'
 import BackgroundTimer from 'react-native-background-timer'
 import { defaultUrl } from '@/config'
 // import { action as playerAction } from '@/store/modules/player'
@@ -15,6 +15,30 @@ const httpRxp = /^(https?:\/\/.+|\/.+)/
 export const state = {
   isPlaying: false,
   prevDuration: -1,
+}
+
+// iOS 上 track-player 的 JS 包装层把原生返回的秒数又除以 1000，
+// getDuration()/getPosition() 拿到的是“秒 / 1000”，不能直接用。
+// 这里直接读原生模块，拿到的是真正的秒数（和 utils.ts 的
+// getAccuratePosition/getAccurateDuration 同一路）。
+// 不从 utils.ts 引，是为了避开 utils.ts → playList.ts 的循环引用。
+const getNativePositionSeconds = async(): Promise<number> => {
+  if (Platform.OS == 'ios') {
+    const NativeTrackPlayerModule = NativeModules.TrackPlayerModule as { getPosition?: () => Promise<number> } | undefined
+    if (typeof NativeTrackPlayerModule?.getPosition == 'function') {
+      return NativeTrackPlayerModule.getPosition()
+    }
+  }
+  return TrackPlayer.getPosition()
+}
+const getNativeDurationSeconds = async(): Promise<number> => {
+  if (Platform.OS == 'ios') {
+    const NativeTrackPlayerModule = NativeModules.TrackPlayerModule as { getDuration?: () => Promise<number> } | undefined
+    if (typeof NativeTrackPlayerModule?.getDuration == 'function') {
+      return NativeTrackPlayerModule.getDuration()
+    }
+  }
+  return TrackPlayer.getDuration()
 }
 
 const formatMusicInfo = (musicInfo: LX.Player.PlayMusic) => {
@@ -140,7 +164,9 @@ export const getCurrentTrack = async() => {
 
 export const updateMetaData = async(musicInfo: LX.Player.MusicInfo, isPlay: boolean, force = false) => {
   if (!force && isPlay == state.isPlaying) {
-    const duration = await TrackPlayer.getDuration()
+    // 用准确秒数：包装层的 getDuration() 是“秒 / 1000”，
+    // 之前 prevDuration 存的其实是 0.344 这种数，锁屏总时长永远是 0:00。
+    const duration = await getNativeDurationSeconds()
     if (state.prevDuration != duration) {
       state.prevDuration = duration
       const trackInfo = await getCurrentTrack()
@@ -149,7 +175,7 @@ export const updateMetaData = async(musicInfo: LX.Player.MusicInfo, isPlay: bool
       }
     }
   } else {
-    const [duration, trackInfo] = await Promise.all([TrackPlayer.getDuration(), getCurrentTrack()])
+    const [duration, trackInfo] = await Promise.all([getNativeDurationSeconds(), getCurrentTrack()])
     state.prevDuration = duration
     if (trackInfo && musicInfo) {
       delayUpdateMusicInfo(musicInfo)
@@ -264,10 +290,22 @@ const updateMetaInfo = async(mInfo: LX.Player.MusicInfo) => {
     title = playerState.lastLyric
     artist = `${mInfo.name}${mInfo.singer ? ` - ${mInfo.singer}` : ''}`
   }
-  // 注意：iOS 原生 updateNowPlayingMetadata 只收 1 个参数（metadata），
-  // 但 track-player 的 JS 包装层会把第 2 个参数 playing 也传给原生，
-  // iOS 桥接层取第 4 个参数时越界闪退（index 3 beyond bounds [0..2]）。
-  // 这里只传 metadata，playing 状态由播放器自己维护，不用传。
+  // 总时长和当前进度必须用“准确秒数”，否则锁屏/灵动岛永远是 0:00 / -0:00：
+  // ① 包装层的 getDuration() 会把原生秒数再除以 1000，之前 prevDuration 存的
+  //    其实是 0.344 这种数（344 秒的歌），总时长就显示 0:00；
+  // ② metadata 里从来没给过 elapsedTime，锁屏不知道当前播到哪；
+  // ③ 原生那边没人写播放速率（autoUpdateMetadata 关了，Metadata.update 也不管速率），
+  //    iOS 是靠 elapsedTime + 速率 + 写入时间戳自己往前推进度的，速率缺失就按 0 处理，
+  //    进度就冻住了。速率由 Podfile 补丁在原生层用 playing 参数写（见 ios/Podfile）。
+  // prevDuration 没值时（切歌瞬间、刚启动）直接读一次原生，拿到就存回去。
+  let duration = state.prevDuration
+  if (!(duration > 0)) {
+    duration = await getNativeDurationSeconds()
+    if (duration > 0) state.prevDuration = duration
+  }
+  const elapsedTime = await getNativePositionSeconds()
+  // 注意：iOS 原生 updateNowPlayingMetadata 现在收 2 个参数（metadata, playing），
+  // 第 2 个 playing 由 Podfile 补丁接进桥声明，JS 包装层本来就会传，不用改。
   // iOS 上按 LX-Y/skyhc 的格式：标题永远是歌名，当前歌词放 artist，
   // album 置空；否则灵动岛/锁屏会把歌词行当歌名、或显示成上一首。
   // 再按 [0, 160, 420, 900]ms 错峰重发一次，防止切歌瞬间原生用旧轨道
@@ -278,7 +316,8 @@ const updateMetaInfo = async(mInfo: LX.Player.MusicInfo) => {
         artist: playerState.lastLyric ?? mInfo.singer ?? '',
         album: '',
         artwork,
-        duration: state.prevDuration || 0,
+        duration,
+        elapsedTime,
         lyric: getCurrentFullLyric(mInfo.id),
       }
     : {
@@ -286,7 +325,7 @@ const updateMetaInfo = async(mInfo: LX.Player.MusicInfo) => {
         artist,
         album: mInfo.album ?? undefined,
         artwork,
-        duration: state.prevDuration || 0,
+        duration,
         lyric: getCurrentFullLyric(mInfo.id),
       }
   await TrackPlayer.updateNowPlayingMetadata(nowPlayingMetadata, state.isPlaying)
