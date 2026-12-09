@@ -1,6 +1,9 @@
 import { updateListMusics } from '@/core/list'
 import { setMaxplayTime, setNowPlayTime } from '@/core/player/progress'
 import { setCurrentTime, getDuration, getPosition, getAccuratePosition, getAccurateDuration } from '@/plugins/player'
+import { delayUpdateMusicInfo } from '@/plugins/player/playList'
+import { handlePlay as handleLyricPlay } from '@/core/lyric'
+import { syncToTime as syncLyricToTime } from '@/plugins/lyric'
 import { formatPlayTime2 } from '@/utils/common'
 import { savePlayInfo } from '@/utils/data'
 import { throttleBackgroundTimer } from '@/utils/tools'
@@ -77,6 +80,18 @@ export default () => {
     void setCurrentTime(time)
 
     if (maxTime != null) setMaxplayTime(maxTime)
+
+    // 快进后歌词必须跟着跳到新位置：歌词引擎是按自己内部时钟走的，
+    // 只调音频位置它不知道，会一直按旧时间往下走，歌词就对不上了。
+    // 播着就按目标时间重启动画（ticker 从目标时间重新走），
+    // 暂停就只换行不启动（否则歌词会在暂停时自己往前走）。
+    // 锁屏/灵动岛也顺手刷一次，让进度立刻跳到新位置，不用等下一行歌词。
+    if (playerState.isPlay) {
+      handleLyricPlay(time * 1000)
+    } else {
+      syncLyricToTime(time * 1000, false)
+    }
+    void delayUpdateMusicInfo(playerState.musicInfo)
 
     // if (!isPlay) audio.play()
   }
