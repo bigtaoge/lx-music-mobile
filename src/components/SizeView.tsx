@@ -2,13 +2,14 @@ import { memo, useCallback, useRef, useEffect } from 'react'
 import { type LayoutChangeEvent, StyleSheet, View, StatusBar, Dimensions, SafeAreaView, Platform } from 'react-native'
 import commonState from '@/store/common/state'
 import settingState from '@/store/setting/state'
-import { setStatusbarHeight } from '@/core/common'
+import { setSafeAreaBottomHeight, setStatusbarHeight } from '@/core/common'
 import { windowSizeTools, getWindowSize } from '@/utils/windowSizeTools'
 
 // iOS 上 StatusBar.currentHeight 不存在（只有安卓有），所以原来在 iOS 上
 // statusbarHeight 恒为 0，顶栏没有上边距，直接顶到状态栏/灵动岛下面，点不到。
 // iOS 改用隐藏的 SafeAreaView 实测顶部安全区高度（无刘海 20 / 刘海 44 / 灵动岛 59）。
 const safeAreaTopRef = { current: 0 }
+const safeAreaBottomRef = { current: 0 }
 
 const getStatusbarHeight = (winHeight: number, layoutHeight: number) => {
   if (Platform.OS == 'ios') return safeAreaTopRef.current
@@ -46,6 +47,9 @@ export default memo(() => {
   }, [])
   // iOS：隐藏 SafeAreaView 里的子 View 的 layout.y 就是顶部安全区高度，
   // 测到后更新 statusbarHeight，各页顶栏自动下移。
+  // 子 View 用 flex:1 撑满安全区后，窗口高 - layout.y - layout.height
+  // 就是底部安全区高度（带 Home Indicator 的 iPhone 是 34），
+  // 测到后更新 safeAreaBottomHeight，底部迷你播放条自动上抬。
   const handleSafeAreaLayout = useCallback(({ nativeEvent: { layout } }: LayoutChangeEvent) => {
     const top = Math.round(layout.y)
     if (top <= 0) return
@@ -53,6 +57,14 @@ export default memo(() => {
     if (currentHeightRef.current != top) {
       currentHeightRef.current = top
       setStatusbarHeight(top)
+    }
+    // 高度为 0 说明还没量出来（首帧可能），先不更新底部，等下一帧
+    if (layout.height > 0) {
+      const bottom = Math.max(0, Math.round(Dimensions.get('window').height - layout.y - layout.height))
+      if (safeAreaBottomRef.current != bottom) {
+        safeAreaBottomRef.current = bottom
+        setSafeAreaBottomHeight(bottom)
+      }
     }
   }, [])
 
@@ -91,7 +103,7 @@ export default memo(() => {
       {Platform.OS == 'ios'
         ? (
           <SafeAreaView style={styles.iosMeasure} pointerEvents="none">
-            <View onLayout={handleSafeAreaLayout} />
+            <View style={{ flex: 1 }} onLayout={handleSafeAreaLayout} />
           </SafeAreaView>
           )
         : null}
