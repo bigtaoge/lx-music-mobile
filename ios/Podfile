@@ -182,12 +182,16 @@ def lx_patch_trackplayer_nowplaying(installer)
     Pod::UI.puts 'Skip TrackPlayer nowplaying bridge patch: pattern not found'.yellow
   end
 
-  # 2) Swift 实现：收下 playing 参数（忽略不用），并补 resolve(NSNull())。
+  # 2) Swift 实现：收下 playing 参数，并补 resolve(NSNull())。
   # 原生方法从不调 resolve，JS 端 await 永远挂起，后续锁屏更新排队卡住，
   # 灵动岛/锁屏也就一直显示旧歌。补上 resolve 让每次更新都正常返回。
+  # playing 之前是忽略不用，现在用来写播放速率：iOS 是靠 elapsedTime +
+  # 速率 + 写入时间戳自己往前推进度的，速率缺失就按 0 处理，锁屏进度就
+  # 冻在 0:00 不动。JS 端已经把 isPlaying 传过来了，这里直接用它。
+  # 注意 Metadata.update 内部是同步写 Now Playing 的，读回来再改不会丢数据。
   swift = File.binread(swift_path)
   old_swift = "@objc(updateNowPlayingMetadata:resolver:rejecter:)\n    public func updateNowPlayingMetadata(metadata: [String: Any], resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {\n        Metadata.update(for: player, with: metadata)\n    }"
-  new_swift = "@objc(updateNowPlayingMetadata:playing:resolver:rejecter:)\n    public func updateNowPlayingMetadata(metadata: [String: Any], playing: NSNumber?, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {\n        Metadata.update(for: player, with: metadata)\n        resolve(NSNull())\n    }"
+  new_swift = "@objc(updateNowPlayingMetadata:playing:resolver:rejecter:)\n    public func updateNowPlayingMetadata(metadata: [String: Any], playing: NSNumber?, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {\n        Metadata.update(for: player, with: metadata)\n        if let playing = playing {\n            var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]\n            info[MPNowPlayingInfoPropertyPlaybackRate] = playing.boolValue ? 1.0 : 0.0\n            MPNowPlayingInfoCenter.default().nowPlayingInfo = info\n        }\n        resolve(NSNull())\n    }"
   if swift.include?(new_swift)
     Pod::UI.puts 'TrackPlayer nowplaying swift already patched'.yellow
   elsif swift.include?(old_swift)
