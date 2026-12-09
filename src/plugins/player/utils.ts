@@ -156,8 +156,12 @@ export const setResource = (musicInfo: LX.Player.PlayMusic, url: string, duratio
 }
 
 export const setPlay = async() => TrackPlayer.play()
-export const getPosition = async() => TrackPlayer.getPosition()
-export const getDuration = async() => TrackPlayer.getDuration()
+// 【2026-12-09 审查修复】getPosition/getDuration 不能再走包装层：iOS 原生
+// 返回秒，包装层又除以 1000，结果是秒/1000。歌词 setLyric、错误重试都
+// 被它坑过（歌词锚到约 0 秒、重试把进度写成约 0 秒）。直接委托给准确版；
+// 非 iOS 上准确版回落到包装层，安卓行为不变。
+export const getPosition = async() => getAccuratePosition()
+export const getDuration = async() => getAccurateDuration()
 
 // iOS 上 JS 包装层读到的进度/时长是错的：原生 getPosition/getDuration
 // 返回的是秒（AVPlayer.currentTime().seconds），但包装层又除以 1000，

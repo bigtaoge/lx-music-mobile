@@ -297,44 +297,55 @@ const updateMetaInfo = async(mInfo: LX.Player.MusicInfo) => {
   // ③ 原生那边没人写播放速率（autoUpdateMetadata 关了，Metadata.update 也不管速率），
   //    iOS 是靠 elapsedTime + 速率 + 写入时间戳自己往前推进度的，速率缺失就按 0 处理，
   //    进度就冻住了。速率由 Podfile 补丁在原生层用 playing 参数写（见 ios/Podfile）。
-  // prevDuration 没值时（切歌瞬间、刚启动）直接读一次原生，拿到就存回去。
-  let duration = state.prevDuration
-  if (!(duration > 0)) {
-    duration = await getNativeDurationSeconds()
-    if (duration > 0) state.prevDuration = duration
-  }
-  const elapsedTime = await getNativePositionSeconds()
   // 注意：iOS 原生 updateNowPlayingMetadata 现在收 2 个参数（metadata, playing），
   // 第 2 个 playing 由 Podfile 补丁接进桥声明，JS 包装层本来就会传，不用改。
   // iOS 上按 LX-Y/skyhc 的格式：标题永远是歌名，当前歌词放 artist，
   // album 置空；否则灵动岛/锁屏会把歌词行当歌名、或显示成上一首。
   // 再按 [0, 160, 420, 900]ms 错峰重发一次，防止切歌瞬间原生用旧轨道
   // 信息把这次更新盖掉（仍是同一首才重发，切走就不发了）。
-  const nowPlayingMetadata = Platform.OS == 'ios'
-    ? {
-        title: mInfo.name ?? 'Unknow',
-        artist: playerState.lastLyric ?? mInfo.singer ?? '',
-        album: '',
-        artwork,
-        duration,
-        elapsedTime,
-        lyric: getCurrentFullLyric(mInfo.id),
-      }
-    : {
-        title,
-        artist,
-        album: mInfo.album ?? undefined,
-        artwork,
-        duration,
-        lyric: getCurrentFullLyric(mInfo.id),
-      }
-  await TrackPlayer.updateNowPlayingMetadata(nowPlayingMetadata, state.isPlaying)
+  // prevDuration 没值时（切歌瞬间、刚启动）直接读一次原生，拿到就存回去。
+  // 【2026-12-09 审查修复】拼 metadata 的逻辑抽成一个函数：160/420/900ms
+  // 的延迟重发每次都要现拼一份，不能复用第一次那份——第一次的 elapsedTime
+  // 到 900ms 时已经旧了 0.9 秒，重发会把锁屏进度拉回去；现拼还会带上最新
+  // 的歌词行，不会把刚更新的歌词盖回旧行。只拼 elapsedTime 不够：重写字典
+  // 会重置 iOS 的时间戳，旧 elapsedTime 照样让进度回跳。
+  const buildNowPlayingMetadata = async() => {
+    let duration = state.prevDuration
+    if (!(duration > 0)) {
+      duration = await getNativeDurationSeconds()
+      if (duration > 0) state.prevDuration = duration
+    }
+    const elapsedTime = await getNativePositionSeconds()
+    return Platform.OS == 'ios'
+      ? {
+          title: mInfo.name ?? 'Unknow',
+          artist: playerState.lastLyric ?? mInfo.singer ?? '',
+          album: '',
+          artwork,
+          duration,
+          elapsedTime,
+          lyric: getCurrentFullLyric(mInfo.id),
+        }
+      : {
+          title,
+          artist,
+          album: mInfo.album ?? undefined,
+          artwork,
+          duration,
+          lyric: getCurrentFullLyric(mInfo.id),
+        }
+  }
+  await TrackPlayer.updateNowPlayingMetadata(await buildNowPlayingMetadata(), state.isPlaying)
   if (Platform.OS == 'ios') {
     const musicId = mInfo.id
     for (const delay of [160, 420, 900]) {
       setTimeout(() => {
         if (playerState.musicInfo.id == musicId) {
-          void TrackPlayer.updateNowPlayingMetadata(nowPlayingMetadata, state.isPlaying)
+          void buildNowPlayingMetadata().then((metadata) => {
+            if (playerState.musicInfo.id == musicId) {
+              void TrackPlayer.updateNowPlayingMetadata(metadata, state.isPlaying)
+            }
+          })
         }
       }, delay)
     }
