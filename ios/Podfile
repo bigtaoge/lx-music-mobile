@@ -188,10 +188,17 @@ def lx_patch_trackplayer_nowplaying(installer)
   # playing 之前是忽略不用，现在用来写播放速率：iOS 是靠 elapsedTime +
   # 速率 + 写入时间戳自己往前推进度的，速率缺失就按 0 处理，锁屏进度就
   # 冻在 0:00 不动。JS 端已经把 isPlaying 传过来了，这里直接用它。
-  # 注意 Metadata.update 内部是同步写 Now Playing 的，读回来再改不会丢数据。
+  # 【2026-12-09 审查修复】速率必须走 player.nowPlayingInfoController.set
+  # 写进 controller 内部的 _info 字典，不能直接改 MPNowPlayingInfoCenter：
+  # Metadata.update 的 set 是异步 barrier 任务，调完就返回、真正写 Center
+  # 是随后排队执行的；直接改 Center 会被紧接着执行的 barrier 块用不含速率
+  # 的 _info 整个盖掉，速率永远留不住。走 controller.set 的话，速率并进
+  # _info，之后每次 set 都保留它；同一个队列的 barrier 按提交顺序执行，
+  # 速率写在 metadata 之后，不会被盖掉。NowPlayingInfoProperty.playbackRate
+  # 就是 SwiftAudioEx 自带的 case（AudioPlayer 内部更新速率也是这么写的）。
   swift = File.binread(swift_path)
   old_swift = "@objc(updateNowPlayingMetadata:resolver:rejecter:)\n    public func updateNowPlayingMetadata(metadata: [String: Any], resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {\n        Metadata.update(for: player, with: metadata)\n    }"
-  new_swift = "@objc(updateNowPlayingMetadata:playing:resolver:rejecter:)\n    public func updateNowPlayingMetadata(metadata: [String: Any], playing: NSNumber?, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {\n        Metadata.update(for: player, with: metadata)\n        if let playing = playing {\n            var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]\n            info[MPNowPlayingInfoPropertyPlaybackRate] = playing.boolValue ? 1.0 : 0.0\n            MPNowPlayingInfoCenter.default().nowPlayingInfo = info\n        }\n        resolve(NSNull())\n    }"
+  new_swift = "@objc(updateNowPlayingMetadata:playing:resolver:rejecter:)\n    public func updateNowPlayingMetadata(metadata: [String: Any], playing: NSNumber?, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {\n        Metadata.update(for: player, with: metadata)\n        if let playing = playing {\n            player.nowPlayingInfoController.set(keyValue: NowPlayingInfoProperty.playbackRate(playing.boolValue ? 1.0 : 0.0))\n        }\n        resolve(NSNull())\n    }"
   if swift.include?(new_swift)
     Pod::UI.puts 'TrackPlayer nowplaying swift already patched'.yellow
   elsif swift.include?(old_swift)
