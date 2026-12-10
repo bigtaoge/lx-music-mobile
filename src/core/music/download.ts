@@ -7,6 +7,8 @@ import {
   getLyricInfo as getOnlineLyricInfo,
 } from './online'
 import { buildLyricInfo, getCachedLyricInfo } from './utils'
+import { existsFile } from '@/utils/fs'
+import { readDownloadedLyric } from '@/store/download/action'
 
 export const getMusicUrl = async({ musicInfo, isRefresh, allowToggleSource = true, onToggleSource = () => {} }: {
   musicInfo: LX.Download.ListItem
@@ -18,6 +20,11 @@ export const getMusicUrl = async({ musicInfo, isRefresh, allowToggleSource = tru
   //   const path = await getDownloadFilePath(musicInfo, appSetting['download.savePath'])
   //   if (path) return path
   // }
+
+  // 已下载的歌优先播本地文件（断网也能播）
+  if (!isRefresh) {
+    if (await existsFile(musicInfo.metadata.filePath)) return musicInfo.metadata.filePath
+  }
 
   return getOnlineMusicUrl({ musicInfo: musicInfo.metadata.musicInfo, isRefresh, onToggleSource, allowToggleSource })
 }
@@ -61,12 +68,9 @@ export const getLyricInfo = async({ musicInfo, isRefresh, onToggleSource = () =>
     isRefresh,
     onToggleSource,
   }).catch(async() => {
-    // 尝试读取文件内歌词
-    // const path = await getDownloadFilePath(musicInfo, appSetting['download.savePath'])
-    // if (path) {
-    //   const rawlrcInfo = await window.lx.worker.main.getMusicFileLyric(path)
-    //   if (rawlrcInfo) return buildLyricInfo(rawlrcInfo)
-    // }
+    // 尝试读取下载时保存的同名 .lrc 文件（断网时用）
+    const lyric = await readDownloadedLyric(musicInfo.metadata.musicInfo)
+    if (lyric) return buildLyricInfo({ lyric })
 
     throw new Error('failed')
   })
