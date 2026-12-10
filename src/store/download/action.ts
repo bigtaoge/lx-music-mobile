@@ -11,6 +11,15 @@ export const getDownloadDir = () => `${privateStorageDirectoryPath}/${DOWNLOAD_D
 /** 用文件名 + 扩展名拼出当前沙盒下的完整路径（任务里只存文件名，路径每次现拼） */
 export const buildFilePath = (fileName: string, ext: LX.Download.FileExt) => `${getDownloadDir()}/${fileName}.${ext}`
 
+/**
+ * 本地文件路径转 file:// 播放链接：按 / 逐段编码，文件名里的 #、% 才不会被当成片段或转义符
+ *（RN 的 RCTConvert 拿到 file:// 会原样解析不编码：# 后面会被当成片段截掉、% 跟两位十六进制会被误解码；
+ * 中文和 [ ] 没问题，但一起编码也不影响）。只转返回给播放器的链接，不动存的路径和文件操作。
+ */
+export const toFileUrl = (filePath: string): string => {
+  return 'file://' + filePath.split('/').map(segment => encodeURIComponent(segment)).join('/')
+}
+
 
 /**
  * 从本地存储读取下载任务（启动时调用）。

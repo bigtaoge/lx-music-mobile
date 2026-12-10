@@ -92,7 +92,7 @@ const setExcludedFromBackup = async(path: string) => {
 }
 
 
-export const addTask = async(musicInfo: LX.Music.MusicInfo, quality?: LX.Quality) => {
+const addTaskInternal = async(musicInfo: LX.Music.MusicInfo, quality?: LX.Quality) => {
   // 本地歌曲没有在线音源，无法下载（菜单里已置灰，这里是兜底）
   if (musicInfo.source == 'local') return
   if (!settingState.setting['download.enable']) {
@@ -141,6 +141,19 @@ export const addTask = async(musicInfo: LX.Music.MusicInfo, quality?: LX.Quality
   taskQueue.push(task)
   toast(global.i18n.t('download_added'))
   void processQueue()
+}
+
+/**
+ * addTask 串行执行：检查任务在不在和放入列表之间隔着 await resolveFileName，
+ * 快速连点两次会都通过检查、插进两个同 id 的任务（或两首同名歌撞到同一个文件名）。
+ * 排队后一次只跑一个，检查到放入一气呵成；某次出错也不会堵住后面的调用。
+ * 调用方仍用 void addTask(...)，行为和以前一样。
+ */
+let addTaskChain: Promise<void> = Promise.resolve()
+export const addTask = (musicInfo: LX.Music.MusicInfo, quality?: LX.Quality): Promise<void> => {
+  const run = addTaskChain.then(() => addTaskInternal(musicInfo, quality))
+  addTaskChain = run.then(() => {}, () => {})
+  return run
 }
 
 /** 删除任务：下载中的先停掉；已完成的文件、未完成的临时文件都一起删掉 */
