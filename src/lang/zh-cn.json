@@ -51,6 +51,7 @@
   "download_completed": "下载完成",
   "download_disabled_tip": "下载功能未启用，请在设置中开启",
   "download_failed": "下载失败",
+  "download_foreground_tip": "下载时请保持应用在前台，切到后台可能会暂停",
   "download_manager": "下载管理",
   "download_manager_empty": "暂无下载任务",
   "download_status_completed": "已完成",

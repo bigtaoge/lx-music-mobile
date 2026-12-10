@@ -51,6 +51,7 @@
   "download_completed": "Download completed",
   "download_disabled_tip": "Downloads are disabled. Enable them in Settings.",
   "download_failed": "Download failed",
+  "download_foreground_tip": "Keep the app in the foreground while downloading; downloads may pause in the background.",
   "download_manager": "Download Manager",
   "download_manager_empty": "No download tasks yet",
   "download_status_completed": "Completed",

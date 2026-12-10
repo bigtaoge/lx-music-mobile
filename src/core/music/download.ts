@@ -23,7 +23,7 @@ export const getMusicUrl = async({ musicInfo, isRefresh, allowToggleSource = tru
 
   // 已下载的歌优先播本地文件（断网也能播）
   if (!isRefresh) {
-    if (await existsFile(musicInfo.metadata.filePath)) return musicInfo.metadata.filePath
+    if (await existsFile(musicInfo.metadata.filePath)) return `file://${musicInfo.metadata.filePath}`
   }
 
   return getOnlineMusicUrl({ musicInfo: musicInfo.metadata.musicInfo, isRefresh, onToggleSource, allowToggleSource })

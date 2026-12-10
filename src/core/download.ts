@@ -1,17 +1,12 @@
 import { NativeModules, Platform } from 'react-native'
-import { downloadFile, stopDownload, existsFile, mkdir, moveFile, unlink, writeFile, privateStorageDirectoryPath } from '@/utils/fs'
+import { downloadFile, stopDownload, existsFile, mkdir, moveFile, unlink, writeFile } from '@/utils/fs'
 import { toMD5, toast } from '@/utils/tools'
 import { sizeFormate } from '@/utils'
 import { getMusicUrl, getLyricInfo } from '@/core/music'
 import { getPlayQuality } from '@/core/music/utils'
 import settingState from '@/store/setting/state'
 import downloadState from '@/store/download/state'
-import downloadActions, { getDownloadLrcPath } from '@/store/download/action'
-
-
-/** 下载目录固定在沙盒 Documents/本地（文件 App 里显示为“洛雪音乐/本地”），v1 不提供自定义路径 */
-export const DOWNLOAD_DIR_NAME = '本地'
-export const getDownloadDir = () => `${privateStorageDirectoryPath}/${DOWNLOAD_DIR_NAME}`
+import downloadActions, { getDownloadDir, buildFilePath, getDownloadLrcPath } from '@/store/download/action'
 
 // 串行队列：一次只下一首
 const taskQueue: LX.Download.ListItem[] = []
@@ -42,7 +37,7 @@ const getFileExtensionFromUrl = (url: string): LX.Download.FileExt | null => {
   const ext = clean.substring(clean.lastIndexOf('.') + 1).toLowerCase()
   // m4s 分段文件实际是 mp3 内容，按 LX-Y 的做法映射成 mp3
   if (ext == 'm4s') return 'mp3'
-  if (ext == 'mp3' || ext == 'flac' || ext == 'wav' || ext == 'ape') return ext
+  if (ext == 'mp3' || ext == 'flac' || ext == 'wav' || ext == 'ape' || ext == 'm4a' || ext == 'aac') return ext
   return null
 }
 
@@ -53,11 +48,28 @@ const filterFileName = (name: string) => {
 
 const buildFileName = (musicInfo: LX.Music.MusicInfoOnline) => {
   const name = filterFileName(
+    // 一次替换两个占位词：函数返回值按原样用，歌名里的 $& 不会被当成替换语法；
+    // 也不会把歌名里自带的“歌手”（如《我是歌手》）再替一遍
     settingState.setting['download.fileName']
-      .replace('歌名', musicInfo.name)
-      .replace('歌手', musicInfo.singer),
+      .replace(/歌名|歌手/g, match => match == '歌名' ? musicInfo.name : musicInfo.singer),
   )
   return name || filterFileName(musicInfo.name) || musicInfo.name
+}
+
+/**
+ * 名字相同但音质/来源不同的歌会撞到同一个文件路径：已有别的任务占了这个路径，
+ * 或磁盘上已有同名文件时，加音质后缀再试，直到找到空位。默认不加后缀，文件名保持“歌名 - 歌手”。
+ */
+const resolveFileName = async(baseName: string, ext: LX.Download.FileExt, quality: LX.Quality, selfId: string): Promise<string> => {
+  let candidate = baseName
+  let n = 0
+  while (true) {
+    const path = buildFilePath(candidate, ext)
+    const claimed = downloadState.tasks.some(task => task.id != selfId && task.metadata.filePath == path)
+    if (!claimed && !(await existsFile(path))) return candidate
+    n++
+    candidate = n == 1 ? `${baseName} [${quality}]` : `${baseName} [${quality}] (${n})`
+  }
 }
 
 const formatSpeed = (bytesPerSec: number) => {
@@ -89,15 +101,24 @@ export const addTask = async(musicInfo: LX.Music.MusicInfo, quality?: LX.Quality
   }
   const targetQuality = quality ?? getPlayQuality(settingState.setting['player.playQuality'], musicInfo)
   const ext = getFileExtension(targetQuality)
-  const fileName = buildFileName(musicInfo)
-  const filePath = `${getDownloadDir()}/${fileName}.${ext}`
   const id = toMD5(`${musicInfo.id}-${targetQuality}`)
   const existing = downloadState.tasks.find(task => task.id == id)
   if (existing) {
-    if (existing.status == 'completed') toast(global.i18n.t('download_already_downloaded'))
-    else toast(global.i18n.t('download_task_exists'))
-    return
+    if (existing.status == 'completed') {
+      // 文件已被删掉（比如在文件 App 里手动删了）：清掉旧任务，重新下载，不用先去管理页删任务
+      if (!(await existsFile(existing.metadata.filePath))) {
+        downloadActions.removeTask(id)
+      } else {
+        toast(global.i18n.t('download_already_downloaded'))
+        return
+      }
+    } else {
+      toast(global.i18n.t('download_task_exists'))
+      return
+    }
   }
+  const fileName = await resolveFileName(buildFileName(musicInfo), ext, targetQuality, id)
+  const filePath = buildFilePath(fileName, ext)
   const task: LX.Download.ListItem = {
     id,
     isComplate: false,
@@ -181,14 +202,18 @@ const startDownload = async(task: LX.Download.ListItem) => {
   downloadActions.updateTask(task.id, { status: 'run', statusText: '', speed: '' })
   try {
     const url = await getMusicUrl({ musicInfo: task.metadata.musicInfo, quality: task.metadata.quality, isRefresh: true })
-    // 按真实链接的扩展名校正（只接受 mp3/flac/wav/ape 这四种，其余保持按音质推断的扩展名）
+    // 取链接期间任务可能已被取消（删任务）：任务不在了就直接退出，不下载、不留文件
+    if (!downloadState.tasks.some(t => t.id == task.id)) return
+    // 按真实链接的扩展名校正（接受 mp3/flac/wav/ape/m4a/aac 这六种，其余保持按音质推断的扩展名）
     let fileName = task.metadata.fileName
     let ext = task.metadata.ext
     let filePath = task.metadata.filePath
     const urlExt = getFileExtensionFromUrl(url)
     if (urlExt && urlExt != ext) {
       ext = urlExt
-      filePath = `${getDownloadDir()}/${fileName}.${ext}`
+      // 扩展名变了路径也变了：再查一次有没有撞上别的任务或已有文件
+      fileName = await resolveFileName(fileName, ext, task.metadata.quality, task.id)
+      filePath = buildFilePath(fileName, ext)
     }
     downloadActions.updateTask(task.id, { metadata: { ...task.metadata, url, ext, fileName, filePath } })
 

@@ -58,7 +58,7 @@ export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSou
   // 已下载的歌优先播本地文件（断网也能播，本地文件永远有效，不走缓存链接）
   if (!isRefresh) {
     const task = getDownloadedTask(musicInfo)
-    if (task && await existsFile(task.metadata.filePath)) return task.metadata.filePath
+    if (task && await existsFile(task.metadata.filePath)) return `file://${task.metadata.filePath}`
   }
   const cachedUrl = await getStoreMusicUrl(musicInfo, targetQuality)
   if (cachedUrl && !isRefresh) return cachedUrl

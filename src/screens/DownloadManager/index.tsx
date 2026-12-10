@@ -25,6 +25,9 @@ export default memo(({ componentId }: { componentId: string }) => {
   return (
     <PageContent>
       <Header />
+      <View style={{ alignItems: 'center', paddingVertical: 6 }}>
+        <Text size={13} color={theme['c-350']}>{t('download_foreground_tip')}</Text>
+      </View>
       {
         tasks.length == 0
           ? <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
