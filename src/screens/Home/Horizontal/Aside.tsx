@@ -6,7 +6,8 @@ import { Icon } from '@/components/common/Icon'
 import { confirmDialog, createStyle, exitApp as backHome } from '@/utils/tools'
 import { NAV_MENUS } from '@/config/constant'
 import type { InitState } from '@/store/common/state'
-// import commonState from '@/store/common/state'
+import { navigations } from '@/navigation'
+import commonState from '@/store/common/state'
 import { exitApp, setNavActiveId } from '@/core/common'
 import { BorderWidths } from '@/theme'
 import { useSettingValue } from '@/store/setting/hook'
@@ -76,7 +77,7 @@ const Header = () => {
   )
 }
 
-type IdType = InitState['navActiveId'] | 'nav_exit' | 'back_home'
+type IdType = InitState['navActiveId'] | 'nav_exit' | 'back_home' | 'download_manager'
 
 const MenuItem = ({ id, icon, onPress }: {
   id: IdType
@@ -122,6 +123,10 @@ export default memo(() => {
       case 'back_home':
         backHome()
         return
+      case 'download_manager':
+        global.app_event.changeMenuVisible(false)
+        navigations.pushDownloadManagerScreen(commonState.componentIds.home!)
+        return
     }
 
     global.app_event.changeMenuVisible(false)
@@ -139,6 +144,7 @@ export default memo(() => {
       {
         showBackBtn ? <MenuItem id="back_home" icon="home" onPress={handlePress} /> : null
       }
+      <MenuItem id="download_manager" icon="download-2" onPress={handlePress} />
       {
         // iOS 没有“退出应用”的概念（BackHandler.exitApp 是 no-op），不显示该项
         showExitBtn && Platform.OS != 'ios' ? <MenuItem id="nav_exit" icon="exit2" onPress={handlePress} /> : null
