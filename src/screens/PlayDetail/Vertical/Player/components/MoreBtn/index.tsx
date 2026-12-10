@@ -2,14 +2,14 @@ import { createStyle } from '@/utils/tools'
 import { View } from 'react-native'
 import PlayModeBtn from './PlayModeBtn'
 import MusicAddBtn from './MusicAddBtn'
-import DesktopLyricBtn from './DesktopLyricBtn'
+import DownloadBtn from './DownloadBtn'
 import CommentBtn from './CommentBtn'
 
 export default () => {
   return (
     <View style={styles.container}>
-      <DesktopLyricBtn />
       <MusicAddBtn />
+      <DownloadBtn />
       <PlayModeBtn />
       <CommentBtn />
     </View>
