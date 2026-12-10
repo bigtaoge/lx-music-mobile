@@ -1610,6 +1610,21 @@ RCT_EXPORT_METHOD(mkdir:(NSString *)path
   resolve([self fileInfoForPath:path]);
 }
 
+// 下载目录排除 iCloud 备份（下载的歌不占 iCloud 空间）
+RCT_EXPORT_METHOD(setExcludedFromBackup:(NSString *)path
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSURL *url = [NSURL fileURLWithPath:path];
+  NSError *error = nil;
+  BOOL ok = [url setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:&error];
+  if (ok) {
+    resolve(@YES);
+  } else {
+    reject(@"E_EXCLUDE_BACKUP", @"setExcludedFromBackup failed", error);
+  }
+}
+
 RCT_EXPORT_METHOD(stat:(NSString *)path
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
