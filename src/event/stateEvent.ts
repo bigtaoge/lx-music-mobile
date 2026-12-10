@@ -102,6 +102,13 @@ export class StateEvent extends Event {
     this.emit('fetchingListStatusUpdated', fetchingListStatus)
   }
 
+  /**
+   * 下载任务更新
+   */
+  downloadTasksUpdated(tasks: LX.Download.ListItem[]) {
+    this.emit('downloadTasksUpdated', tasks)
+  }
+
   syncStatusUpdated(status: LX.Sync.Status) {
     this.emit('syncStatusUpdated', status)
   }
