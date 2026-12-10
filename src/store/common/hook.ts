@@ -41,6 +41,19 @@ export const useSafeAreaBottomHeight = () => {
   return value
 }
 
+export const useSafeAreaHorizontalInsets = () => {
+  const [value, update] = useState(state.safeAreaHorizontalInsets)
+
+  useEffect(() => {
+    global.state_event.on('safeAreaHorizontalInsetsUpdated', update)
+    return () => {
+      global.state_event.off('safeAreaHorizontalInsetsUpdated', update)
+    }
+  }, [])
+
+  return value
+}
+
 export const useComponentIds = () => {
   const [value, update] = useState(state.componentIds)
 

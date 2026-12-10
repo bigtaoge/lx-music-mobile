@@ -5,6 +5,7 @@ export interface InitState {
   fontSize: number
   statusbarHeight: number
   safeAreaBottomHeight: number
+  safeAreaHorizontalInsets: { left: number, right: number }
   componentIds: Partial<Record<COMPONENT_IDS, string>>
   navActiveId: NAV_ID_Type
   lastNavActiveId: NAV_ID_Type
@@ -18,6 +19,7 @@ const state: InitState = {
   fontSize: global.lx.fontSize,
   statusbarHeight: 0,
   safeAreaBottomHeight: 0,
+  safeAreaHorizontalInsets: { left: 0, right: 0 },
   componentIds: {},
   navActiveId: 'nav_search',
   lastNavActiveId: 'nav_search',

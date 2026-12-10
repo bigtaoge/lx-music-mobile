@@ -17,6 +17,11 @@ export default {
     state.safeAreaBottomHeight = size
     global.state_event.safeAreaBottomHeightUpdated(size)
   },
+  setSafeAreaHorizontalInsets(left: number, right: number) {
+    if (state.safeAreaHorizontalInsets.left == left && state.safeAreaHorizontalInsets.right == right) return
+    state.safeAreaHorizontalInsets = { left, right }
+    global.state_event.safeAreaHorizontalInsetsUpdated({ left, right })
+  },
   setComponentId(name: COMPONENT_IDS, id: string) {
     state.componentIds[name] = id
     global.state_event.componentIdsUpdated({ ...state.componentIds })
