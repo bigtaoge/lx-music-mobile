@@ -2,7 +2,7 @@ import { memo, useCallback, useRef, useEffect } from 'react'
 import { type LayoutChangeEvent, StyleSheet, View, StatusBar, Dimensions, SafeAreaView, Platform } from 'react-native'
 import commonState from '@/store/common/state'
 import settingState from '@/store/setting/state'
-import { setSafeAreaBottomHeight, setStatusbarHeight } from '@/core/common'
+import { setSafeAreaBottomHeight, setSafeAreaHorizontalInsets, setStatusbarHeight } from '@/core/common'
 import { windowSizeTools, getWindowSize } from '@/utils/windowSizeTools'
 
 // iOS 上 StatusBar.currentHeight 不存在（只有安卓有），所以原来在 iOS 上
@@ -10,6 +10,7 @@ import { windowSizeTools, getWindowSize } from '@/utils/windowSizeTools'
 // iOS 改用隐藏的 SafeAreaView 实测顶部安全区高度（无刘海 20 / 刘海 44 / 灵动岛 59）。
 const safeAreaTopRef = { current: 0 }
 const safeAreaBottomRef = { current: 0 }
+const safeAreaHorizontalRef = { current: { left: 0, right: 0 } }
 
 const getStatusbarHeight = (winHeight: number, layoutHeight: number) => {
   if (Platform.OS == 'ios') return safeAreaTopRef.current
@@ -45,14 +46,15 @@ export default memo(() => {
   }, [])
   const handleLayout = useCallback(({ nativeEvent: { layout } }: LayoutChangeEvent | { nativeEvent: { layout: { width: number, height: number } } }) => {
     // console.log('handleLayout')
-    if (!dimensionsChangedRef.current) return
-    // iOS：getWindowSize 在 iOS 上本来就回退到 Dimensions（见 nativeModules/utils.ts，
-    // 返回的正是 Dimensions 的宽高乘 scale 再除 scale），异步包一层只会拖后切换，
-    // 改成同步读，旋转切换少一次往返；安卓保持原样走原生取尺寸。
+    // iOS 不用门闩：门闩要求先收到 Dimensions 变化再接受布局事件，布局事件
+    // 先到就被丢掉、之后又没新的布局事件，窗口尺寸就留在旧值、横竖屏判断跟着错。
+    // iOS 上布局事件每次都应用（applySize 内部有尺寸比对，没变不会重复发）；
+    // 安卓保持原样（门闩 + 原生取尺寸）。
     if (Platform.OS == 'ios') {
       applySize(Dimensions.get('window').height, layout)
       return
     }
+    if (!dimensionsChangedRef.current) return
     void getWindowSize().then(size => {
       applySize(size.height, layout)
     })
@@ -62,9 +64,15 @@ export default memo(() => {
   // 子 View 用 flex:1 撑满安全区后，窗口高 - layout.y - layout.height
   // 就是底部安全区高度（带 Home Indicator 的 iPhone 是 34），
   // 测到后更新 safeAreaBottomHeight，底部迷你播放条自动上抬。
+  // 横屏时顶部安全区就是 0（刘海在左右两侧），要让 0 写进去，
+  // 否则竖屏的 59 会留下来、顶上多出一大块空白；竖屏时顶部不可能是 0，
+  // 首帧量到 0 是还没量出来，挡掉免得顶栏闪一下。
+  // 左右安全区也在这里量：layout.x 就是左侧，窗口宽 - x - 宽就是右侧，
+  // 横屏时内容左右各留出这点距离，不被刘海遮住；竖屏时两边都是 0。
   const handleSafeAreaLayout = useCallback(({ nativeEvent: { layout } }: LayoutChangeEvent) => {
     const top = Math.round(layout.y)
-    if (top <= 0) return
+    const isLandscape = layout.width > layout.height
+    if (top <= 0 && !isLandscape) return
     safeAreaTopRef.current = top
     if (currentHeightRef.current != top) {
       currentHeightRef.current = top
@@ -78,12 +86,27 @@ export default memo(() => {
         setSafeAreaBottomHeight(bottom)
       }
     }
+    if (layout.width > 0) {
+      const winWidth = Dimensions.get('window').width
+      const left = Math.max(0, Math.round(layout.x))
+      const right = Math.max(0, Math.round(winWidth - layout.x - layout.width))
+      if (safeAreaHorizontalRef.current.left != left || safeAreaHorizontalRef.current.right != right) {
+        safeAreaHorizontalRef.current = { left, right }
+        setSafeAreaHorizontalInsets(left, right)
+      }
+    }
   }, [])
 
   useEffect(() => {
     // let timeout: NodeJS.Timeout | null = null
     const subscription = Dimensions.addEventListener('change', () => {
       dimensionsChangedRef.current = true
+      // iOS：布局事件可能先于 Dimensions 事件到、也可能之后再也不来，
+      // 这里直接用系统尺寸应用一次兜底，保证最终尺寸一定是对的；安卓不动。
+      if (Platform.OS == 'ios') {
+        const { width, height } = Dimensions.get('window')
+        applySize(height, { width, height })
+      }
       // if (timeout) clearTimeout(timeout)
       // timeout = setTimeout(() => {
       //   timeout = null
@@ -108,7 +131,7 @@ export default memo(() => {
       subscription.remove()
       global.state_event.off('configUpdated', handleSettingUpdate)
     }
-  }, [])
+  }, [applySize])
   return (
     <>
       <View style={StyleSheet.absoluteFill} onLayout={handleLayout} />

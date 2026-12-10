@@ -8,7 +8,7 @@ import { scaleSizeAbsHR } from '@/utils/pixelRatio'
 import { defaultHeaders } from './common/Image'
 import SizeView from './SizeView'
 import Toast from './common/Toast'
-import { useBgPic } from '@/store/common/hook'
+import { useBgPic, useSafeAreaHorizontalInsets } from '@/store/common/hook'
 
 interface Props {
   children: React.ReactNode
@@ -20,6 +20,9 @@ export default ({ children }: Props) => {
   const theme = useTheme()
   const windowSize = useWindowSize()
   const pic = useBgPic()
+  const safeAreaHorizontalInsets = useSafeAreaHorizontalInsets()
+  // 横屏左右安全区（刘海在左右两侧）：内容左右各留出这点距离，不被刘海遮住；
+  // 竖屏时两边都是 0，等于没加。背景图在外层、全屏铺，不受影响。
   // const [wh, setWH] = useState<{ width: number | string, height: number | string }>({ width: '100%', height: Dimensions.get('screen').height })
 
   // 固定宽高度 防止弹窗键盘时大小改变导致背景被缩放
@@ -48,11 +51,11 @@ export default ({ children }: Props) => {
         resizeMode="cover"
       >
       </ImageBackground>
-      <View style={{ flex: 1, flexDirection: 'column', backgroundColor: theme['c-main-background'] }}>
+      <View style={{ flex: 1, flexDirection: 'column', backgroundColor: theme['c-main-background'], paddingLeft: safeAreaHorizontalInsets.left, paddingRight: safeAreaHorizontalInsets.right }}>
         {children}
       </View>
     </View>
-  ), [children, theme, windowSize.height, windowSize.width])
+  ), [children, theme, windowSize.height, windowSize.width, safeAreaHorizontalInsets.left, safeAreaHorizontalInsets.right])
   const picComponent = useMemo(() => {
     return (
       <View style={{ flex: 1, overflow: 'hidden' }}>
@@ -64,12 +67,12 @@ export default ({ children }: Props) => {
         >
           <View style={{ flex: 1, flexDirection: 'column', backgroundColor: theme['c-content-background'], opacity: 0.76 }}></View>
         </ImageBackground>
-        <View style={{ flex: 1, flexDirection: 'column' }}>
+        <View style={{ flex: 1, flexDirection: 'column', paddingLeft: safeAreaHorizontalInsets.left, paddingRight: safeAreaHorizontalInsets.right }}>
           {children}
         </View>
       </View>
     )
-  }, [children, pic, theme, windowSize.height, windowSize.width])
+  }, [children, pic, theme, windowSize.height, windowSize.width, safeAreaHorizontalInsets.left, safeAreaHorizontalInsets.right])
 
   return (
     <>
