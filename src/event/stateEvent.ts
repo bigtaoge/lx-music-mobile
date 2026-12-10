@@ -36,6 +36,10 @@ export class StateEvent extends Event {
     this.emit('safeAreaBottomHeightUpdated', size)
   }
 
+  safeAreaHorizontalInsetsUpdated(insets: CommonState['safeAreaHorizontalInsets']) {
+    this.emit('safeAreaHorizontalInsetsUpdated', insets)
+  }
+
   apiSourceUpdated(source: LX.AppSetting['common.apiSource']) {
     this.emit('apiSourceUpdated', source)
   }
