@@ -25,6 +25,7 @@ export enum COMPONENT_IDS {
   playDetail = 'playDetail',
   songlistDetail = 'songlistDetail',
   comment = 'comment',
+  downloadManager = 'downloadManager',
 }
 
 export enum NAV_SHEAR_NATIVE_IDS {
@@ -76,6 +77,8 @@ export const storageDataPrefix = {
   remoteLyricTip: '@remote_lyric_tip',
 
   dislikeList: '@dislike_list',
+
+  downloadTasks: '@download_tasks',
 
   userApi: '@user_api__',
 } as const
