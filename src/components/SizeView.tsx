@@ -25,26 +25,38 @@ export default memo(() => {
   const currentHeightRef = useRef(commonState.statusbarHeight)
   const sizeRef = useRef([0, 0])
   const dimensionsChangedRef = useRef(true)
+  // 窗口尺寸变化后（转屏）：更新状态栏高度，并把新尺寸发给全 App
+  //（首页靠它判断横竖屏、抽屉靠它算宽度）。
+  const applySize = useCallback((winHeight: number, layout: { width: number, height: number }) => {
+    dimensionsChangedRef.current = false
+    // console.log(layout, size)
+    sizeRef.current = [winHeight, layout.height]
+    const height = getStatusbarHeight(winHeight, layout.height)
+
+    if (currentHeightRef.current != height) {
+      currentHeightRef.current = height
+      setStatusbarHeight(height)
+    }
+    // console.log(layout, size)
+    const currentSize = windowSizeTools.getSize()
+    if (currentSize.width != layout.width || currentSize.height != layout.height) {
+      windowSizeTools.setWindowSize(layout.width, layout.height)
+    }
+  }, [])
   const handleLayout = useCallback(({ nativeEvent: { layout } }: LayoutChangeEvent | { nativeEvent: { layout: { width: number, height: number } } }) => {
     // console.log('handleLayout')
     if (!dimensionsChangedRef.current) return
+    // iOS：getWindowSize 在 iOS 上本来就回退到 Dimensions（见 nativeModules/utils.ts，
+    // 返回的正是 Dimensions 的宽高乘 scale 再除 scale），异步包一层只会拖后切换，
+    // 改成同步读，旋转切换少一次往返；安卓保持原样走原生取尺寸。
+    if (Platform.OS == 'ios') {
+      applySize(Dimensions.get('window').height, layout)
+      return
+    }
     void getWindowSize().then(size => {
-      dimensionsChangedRef.current = false
-      // console.log(layout, size)
-      sizeRef.current = [size.height, layout.height]
-      const height = getStatusbarHeight(size.height, layout.height)
-
-      if (currentHeightRef.current != height) {
-        currentHeightRef.current = height
-        setStatusbarHeight(height)
-      }
-      // console.log(layout, size)
-      const currentSize = windowSizeTools.getSize()
-      if (currentSize.width != layout.width || currentSize.height != layout.height) {
-        windowSizeTools.setWindowSize(layout.width, layout.height)
-      }
+      applySize(size.height, layout)
     })
-  }, [])
+  }, [applySize])
   // iOS：隐藏 SafeAreaView 里的子 View 的 layout.y 就是顶部安全区高度，
   // 测到后更新 statusbarHeight，各页顶栏自动下移。
   // 子 View 用 flex:1 撑满安全区后，窗口高 - layout.y - layout.height
