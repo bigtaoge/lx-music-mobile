@@ -144,7 +144,6 @@ export default memo(() => {
       {
         showBackBtn ? <MenuItem id="back_home" icon="home" onPress={handlePress} /> : null
       }
-      <MenuItem id="download_manager" icon="download-2" onPress={handlePress} />
       {
         // iOS 没有“退出应用”的概念（BackHandler.exitApp 是 no-op），不显示该项
         showExitBtn && Platform.OS != 'ios' ? <MenuItem id="nav_exit" icon="exit2" onPress={handlePress} /> : null
