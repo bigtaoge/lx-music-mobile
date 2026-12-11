@@ -1,12 +1,12 @@
 import { NativeModules, Platform } from 'react-native'
-import { downloadFile, stopDownload, existsFile, mkdir, moveFile, unlink, writeFile } from '@/utils/fs'
+import { downloadFile, stopDownload, existsFile, mkdir, moveFile, stat, unlink, writeFile } from '@/utils/fs'
 import { toMD5, toast } from '@/utils/tools'
 import { sizeFormate } from '@/utils'
 import { getMusicUrl, getLyricInfo } from '@/core/music'
 import { getPlayQuality } from '@/core/music/utils'
 import settingState from '@/store/setting/state'
 import downloadState from '@/store/download/state'
-import downloadActions, { getDownloadDir, buildFilePath, getDownloadLrcPath } from '@/store/download/action'
+import downloadActions, { getDownloadDir, buildFilePath, getDownloadLrcPath, saveDownloadTasks } from '@/store/download/action'
 
 // 串行队列：一次只下一首
 const taskQueue: LX.Download.ListItem[] = []
@@ -265,7 +265,13 @@ const startDownload = async(task: LX.Download.ListItem) => {
     currentTaskId = null
 
     await moveFile(tmpPath, filePath)
-    const total = task.total > 0 ? task.total : task.downloaded
+    // 磁盘为准：下得太快、进度回调还没上报就完成了，task.total/downloaded 还是 0；
+    // 直接读文件真实大小，读不到再回落到进度回调记的值
+    let total = task.total > 0 ? task.total : task.downloaded
+    try {
+      const fileStat = await stat(filePath)
+      if (fileStat.size > 0) total = fileStat.size
+    } catch (e) {}
     downloadActions.updateTask(task.id, {
       status: 'completed',
       isComplate: true,
@@ -274,6 +280,8 @@ const startDownload = async(task: LX.Download.ListItem) => {
       total,
       speed: '',
     })
+    // 完成状态立刻存一次，不等 1 秒节流：下完马上切后台也丢不了
+    void saveDownloadTasks(downloadState.tasks)
 
     // 下载歌词文件（同名 .lrc），写失败不影响下载结果
     if (settingState.setting['download.writeLyric']) {
