@@ -2,7 +2,7 @@ import state from './state'
 import { storageDataPrefix } from '@/config/constant'
 import { getData, saveData } from '@/plugins/storage'
 import { throttle } from '@/utils/common'
-import { existsFile, readFile, privateStorageDirectoryPath } from '@/utils/fs'
+import { existsFile, readFile, stat, privateStorageDirectoryPath } from '@/utils/fs'
 
 /** 下载目录固定在沙盒 Documents/本地（文件 App 里显示为“洛雪音乐/本地”），v1 不提供自定义路径 */
 export const DOWNLOAD_DIR_NAME = '本地'
@@ -31,6 +31,18 @@ export const getDownloadTasks = async(): Promise<LX.Download.ListItem[]> => {
   for (const task of tasks) {
     // 旧版任务存的是绝对路径：用文件名 + 扩展名按当前沙盒重拼，容器路径变了也能自动恢复
     if (task.metadata.fileName && task.metadata.ext) task.metadata.filePath = buildFilePath(task.metadata.fileName, task.metadata.ext)
+    // 已完成但大小是 0 的旧任务（下得太快、进度没上报就存了 0）：读磁盘真实大小补上，
+    // 不用重新下载；文件没了就留 0、不改状态
+    if (task.status == 'completed' && !(task.total > 0)) {
+      try {
+        const fileStat = await stat(task.metadata.filePath)
+        if (fileStat.size > 0) {
+          task.total = fileStat.size
+          task.downloaded = fileStat.size
+          task.progress = 1
+        }
+      } catch (e) {}
+    }
     if (task.status == 'run' || task.status == 'waiting') {
       task.status = 'error'
       task.statusText = ''
