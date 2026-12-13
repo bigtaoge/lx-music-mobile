@@ -72,7 +72,7 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>用于局域网内获取歌词与声学指纹数据</string>
+	<string>用于连接局域网内的同步服务，同步播放列表等数据</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>用于选择自定义背景图片</string>
 	<key>UIAppFonts</key>

@@ -308,6 +308,16 @@ static NSString *LXRSAEncrypt(NSString *decryptedBase64, NSString *publicKeyBase
 
   NSData *plainData = LXBase64Decode(decryptedBase64);
   SecKeyAlgorithm algorithm = LXRSAAlgorithm(padding);
+  // NoPadding（Raw）：Java 会把短数据左补零到密钥长度，苹果的 Raw 要求输入刚好
+  // 等于密钥长度，短了会直接报错。自定义音源可能按 Java 习惯传短数据，这里补齐。
+  if (algorithm == kSecKeyAlgorithmRSAEncryptionRaw) {
+    size_t blockSize = SecKeyGetBlockSize(key);
+    if (plainData.length < blockSize) {
+      NSMutableData *padded = [NSMutableData dataWithLength:blockSize - plainData.length];
+      [padded appendData:plainData];
+      plainData = padded;
+    }
+  }
   if (!SecKeyIsAlgorithmSupported(key, kSecKeyOperationTypeEncrypt, algorithm)) {
     if (error != NULL) *error = LXError(@"rsa_encrypt", @"Unsupported RSA encryption algorithm");
     CFRelease(key);
@@ -940,15 +950,25 @@ RCT_EXPORT_MODULE();
   };
 
   context[@"__lx_native_call__utils_aes_encrypt"] = ^NSString *(NSString *text, NSString *key, NSString *iv, NSString *mode) {
-    return LXAES(text ?: @"", key ?: @"", iv ?: @"", mode ?: @"", kCCEncrypt, nil) ?: @"";
+    NSError *error = nil;
+    NSString *result = LXAES(text ?: @"", key ?: @"", iv ?: @"", mode ?: @"", kCCEncrypt, &error);
+    if (result == nil) NSLog(@"[LX] aes_encrypt failed: %@", error.localizedDescription ?: @"unknown error");
+    return result ?: @"";
   };
 
   context[@"__lx_native_call__utils_rsa_encrypt"] = ^NSString *(NSString *text, NSString *key, NSString *padding) {
-    return LXRSAEncrypt(text ?: @"", key ?: @"", padding ?: @"", nil) ?: @"";
+    NSError *error = nil;
+    NSString *result = LXRSAEncrypt(text ?: @"", key ?: @"", padding ?: @"", &error);
+    if (result == nil) NSLog(@"[LX] rsa_encrypt failed: %@", error.localizedDescription ?: @"unknown error");
+    return result ?: @"";
   };
 
   context[@"__lx_native_call__set_timeout"] = ^id(NSNumber *identifier, NSNumber *timeout) {
+    // 记下安排定时器时的 scriptKey：切换音源后旧定时器到点时，校验对不上就丢掉，
+    // 免得按编号误触发新脚本里编号相同的定时器。
+    NSString *timerScriptKey = weakSelf.scriptKey;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MAX(timeout.doubleValue, 0) * NSEC_PER_MSEC)), weakSelf.scriptQueue, ^{
+      if (![weakSelf.scriptKey isEqualToString:timerScriptKey]) return;
       [weakSelf callJSAction:@"__set_timeout__" data:identifier ?: @0];
     });
     return nil;
@@ -1212,11 +1232,17 @@ RCT_REMAP_METHOD(rsaDecrypt, rsaDecrypt:(NSString *)text key:(NSString *)key pad
 }
 
 RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(rsaEncryptSync:(NSString *)text key:(NSString *)key padding:(NSString *)padding) {
-  return LXRSAEncrypt(text, key, padding, nil) ?: @"";
+  NSError *error = nil;
+  NSString *result = LXRSAEncrypt(text, key, padding, &error);
+  if (result == nil) NSLog(@"[LX] rsaEncryptSync failed: %@", error.localizedDescription ?: @"unknown error");
+  return result ?: @"";
 }
 
 RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(rsaDecryptSync:(NSString *)text key:(NSString *)key padding:(NSString *)padding) {
-  return LXRSADecrypt(text, key, padding, nil) ?: @"";
+  NSError *error = nil;
+  NSString *result = LXRSADecrypt(text, key, padding, &error);
+  if (result == nil) NSLog(@"[LX] rsaDecryptSync failed: %@", error.localizedDescription ?: @"unknown error");
+  return result ?: @"";
 }
 
 RCT_REMAP_METHOD(aesEncrypt, aesEncrypt:(NSString *)text key:(NSString *)key iv:(NSString *)iv mode:(NSString *)mode resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
@@ -1240,11 +1266,17 @@ RCT_REMAP_METHOD(aesDecrypt, aesDecrypt:(NSString *)text key:(NSString *)key iv:
 }
 
 RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(aesEncryptSync:(NSString *)text key:(NSString *)key iv:(NSString *)iv mode:(NSString *)mode) {
-  return LXAES(text, key, iv, mode, kCCEncrypt, nil) ?: @"";
+  NSError *error = nil;
+  NSString *result = LXAES(text, key, iv, mode, kCCEncrypt, &error);
+  if (result == nil) NSLog(@"[LX] aesEncryptSync failed: %@", error.localizedDescription ?: @"unknown error");
+  return result ?: @"";
 }
 
 RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(aesDecryptSync:(NSString *)text key:(NSString *)key iv:(NSString *)iv mode:(NSString *)mode) {
-  return LXAES(text, key, iv, mode, kCCDecrypt, nil) ?: @"";
+  NSError *error = nil;
+  NSString *result = LXAES(text, key, iv, mode, kCCDecrypt, &error);
+  if (result == nil) NSLog(@"[LX] aesDecryptSync failed: %@", error.localizedDescription ?: @"unknown error");
+  return result ?: @"";
 }
 
 RCT_REMAP_METHOD(sha1, sha1:(NSString *)input resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
@@ -1511,7 +1543,7 @@ RCT_EXPORT_METHOD(readFile:(NSString *)path
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
-  NSData *data = [NSData dataWithContentsOfFile:path];
+  NSData *data = [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:nil];
   if (!data) {
     [self reject:reject withMessage:@"failed to read file"];
     return;
@@ -1778,8 +1810,15 @@ RCT_EXPORT_METHOD(unGzipFile:(NSString *)fromPath
   while ((len = gzread(gz, buffer, sizeof(buffer))) > 0) {
     [handle writeData:[NSData dataWithBytes:buffer length:(NSUInteger)len]];
   }
+  BOOL finished = (len == 0 && gzeof(gz));
   [handle closeFile];
   gzclose(gz);
+  if (!finished) {
+    // gzread 出错（负数）或文件截断：删掉不完整的输出并报错，不能报成功
+    [[NSFileManager defaultManager] removeItemAtPath:toPath error:nil];
+    [self reject:reject withMessage:@"failed to unzip file"];
+    return;
+  }
   resolve([NSNull null]);
 }
 
@@ -1834,7 +1873,7 @@ RCT_EXPORT_METHOD(hash:(NSString *)path
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
-  NSData *data = [NSData dataWithContentsOfFile:path];
+  NSData *data = [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:nil];
   if (!data) {
     [self reject:reject withMessage:@"failed to read file"];
     return;

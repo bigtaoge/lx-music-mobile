@@ -34,8 +34,7 @@ def lx_patch_swift_audio_seek(installer)
     .find { |file| file.include?('SwiftAudioEx') || file.include?('SwiftAudio') }
 
   unless wrapper_path
-    Pod::UI.puts 'Skip SwiftAudio seek patch: AVPlayerWrapper.swift not found'.yellow
-    return
+    raise 'LX patch failed: SwiftAudio seek patch, AVPlayerWrapper.swift not found'
   end
 
   # SwiftAudioEx 0.14.7 只有 seek(to:)，没有 seek(by:)；delegate 的 seekTo 参数是 Int
@@ -80,8 +79,7 @@ def lx_patch_swift_audio_seek(installer)
 
   patched = source.sub(/    func seek\(to seconds: TimeInterval\) \{.*?\n     \}\n/m, replacement)
   if patched == source
-    Pod::UI.puts "Skip SwiftAudio seek patch: pattern not found in #{wrapper_path}".yellow
-    return
+    raise "LX patch failed: SwiftAudio seek patch, pattern not found in #{wrapper_path}"
   end
 
   File.binwrite(wrapper_path, patched)
@@ -93,8 +91,7 @@ def lx_patch_swift_audio_player_access(installer)
     .find { |file| file.include?('SwiftAudioEx') || file.include?('SwiftAudio') }
 
   unless queued_player_path
-    Pod::UI.puts 'Skip SwiftAudio queued player patch: QueuedAudioPlayer.swift not found'.yellow
-    return
+    raise 'LX patch failed: SwiftAudio queued player patch, QueuedAudioPlayer.swift not found'
   end
 
   source = File.binread(queued_player_path)
@@ -112,8 +109,7 @@ def lx_patch_swift_audio_player_access(installer)
     "#{match}\n\n#{insertion.strip}"
   end
   if patched == source
-    Pod::UI.puts "Skip SwiftAudio queued player patch: anchor not found in #{queued_player_path}".yellow
-    return
+    raise "LX patch failed: SwiftAudio queued player patch, anchor not found in #{queued_player_path}"
   end
 
   File.binwrite(queued_player_path, patched)
@@ -132,8 +128,7 @@ def lx_patch_trackplayer_queue_index(installer)
   rntp_path = candidates.find { |file| file.include?('RNTrackPlayer') }
 
   unless rntp_path
-    Pod::UI.puts 'Skip TrackPlayer queue index patch: RNTrackPlayer.swift not found'.yellow
-    return
+    raise 'LX patch failed: TrackPlayer queue index patch, RNTrackPlayer.swift not found'
   end
 
   source = File.binread(rntp_path)
@@ -148,8 +143,7 @@ def lx_patch_trackplayer_queue_index(installer)
 
   patched = source.sub(old_code, new_code)
   if patched == source
-    Pod::UI.puts "Skip TrackPlayer queue index patch: pattern not found in #{rntp_path}".yellow
-    return
+    raise "LX patch failed: TrackPlayer queue index patch, pattern not found in #{rntp_path}"
   end
 
 # updateNowPlayingMetadata：JS 包装层传 2 个参数（metadata + playing），
@@ -165,8 +159,7 @@ def lx_patch_trackplayer_nowplaying(installer)
   bridge_path = File.join(rntp_dir, 'RNTrackPlayerBridge.m')
   swift_path = File.join(rntp_dir, 'RNTrackPlayer.swift')
   unless File.exist?(bridge_path) && File.exist?(swift_path)
-    Pod::UI.puts 'Skip TrackPlayer nowplaying patch: RNTrackPlayer files not found'.yellow
-    return
+    raise 'LX patch failed: TrackPlayer nowplaying patch, RNTrackPlayer files not found'
   end
 
   # 1) 桥文件：声明里加上 playing 参数
@@ -179,7 +172,7 @@ def lx_patch_trackplayer_nowplaying(installer)
     File.binwrite(bridge_path, bridge.sub(old_bridge, new_bridge))
     Pod::UI.puts "Patched TrackPlayer nowplaying bridge: #{bridge_path}"
   else
-    Pod::UI.puts 'Skip TrackPlayer nowplaying bridge patch: pattern not found'.yellow
+    raise 'LX patch failed: TrackPlayer nowplaying bridge patch, pattern not found'
   end
 
   # 2) Swift 实现：收下 playing 参数，并补 resolve(NSNull())。
@@ -205,7 +198,7 @@ def lx_patch_trackplayer_nowplaying(installer)
     File.binwrite(swift_path, swift.sub(old_swift, new_swift))
     Pod::UI.puts "Patched TrackPlayer nowplaying swift: #{swift_path}"
   else
-    Pod::UI.puts 'Skip TrackPlayer nowplaying swift patch: pattern not found'.yellow
+    raise 'LX patch failed: TrackPlayer nowplaying swift patch, pattern not found'
   end
 end
 
