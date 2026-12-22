@@ -53,6 +53,7 @@ export interface PopupProps {
   bgHide?: boolean
   closeBtn?: boolean
   position?: 'top' | 'left' | 'right' | 'bottom'
+  width?: `${number}%` | number
   title?: string
   children: React.ReactNode
 }
@@ -67,6 +68,7 @@ export default forwardRef<PopupType, PopupProps>(({
   bgHide = true,
   closeBtn = true,
   position = 'bottom',
+  width,
   title = '',
   children,
 }: PopupProps, ref) => {
@@ -119,7 +121,8 @@ export default forwardRef<PopupType, PopupProps>(({
             justifyContent: 'flex-start',
           },
           {
-            minWidth: '45%',
+            width,
+            minWidth: width ?? '45%',
             maxWidth: '78%',
             height: '100%',
             paddingTop: statusBarHeight,
@@ -138,7 +141,8 @@ export default forwardRef<PopupType, PopupProps>(({
             justifyContent: 'flex-end',
           },
           {
-            minWidth: '45%',
+            width,
+            minWidth: width ?? '45%',
             maxWidth: '78%',
             height: '100%',
             paddingTop: statusBarHeight,
@@ -166,7 +170,7 @@ export default forwardRef<PopupType, PopupProps>(({
           },
         ] as const
     }
-  }, [position, statusBarHeight])
+  }, [position, statusBarHeight, width])
 
   return (
     <Modal onHide={onHide} keyHide={keyHide} bgHide={bgHide} bgColor="rgba(50,50,50,.2)" ref={modalRef}>
