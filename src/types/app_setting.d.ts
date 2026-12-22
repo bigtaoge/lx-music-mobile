@@ -217,6 +217,11 @@ declare global {
       'playDetail.style.align': 'center' | 'left' | 'right'
 
       /**
+       * 播放详情页-封面样式（正方形/圆形旋转）
+       */
+      'playDetail.style.picShape': 'square' | 'circle'
+
+      /**
        * 竖屏歌词字体大小
        */
       'playDetail.vertical.style.lrcFontSize': number

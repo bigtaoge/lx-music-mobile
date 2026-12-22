@@ -7,7 +7,7 @@ import { useWindowSize } from '@/utils/hooks'
 import { NAV_SHEAR_NATIVE_IDS } from '@/config/constant'
 import { useNavigationComponentDidAppear } from '@/navigation'
 import { HEADER_HEIGHT } from './components/Header'
-import Image from '@/components/common/Image'
+import PicShapeImage from '../components/PicShapeImage'
 import LyricMini from './components/LyricMini'
 import { useStatusbarHeight } from '@/store/common/hook'
 import commonState from '@/store/common/state'
@@ -29,19 +29,14 @@ export default ({ componentId }: { componentId: string }) => {
   })
   // console.log('render pic')
 
-  const style = useMemo(() => {
-    const imgWidth = Math.min(winWidth * 0.8, (winHeight - statusBarHeight - HEADER_HEIGHT) * 0.5)
-    return {
-      width: imgWidth,
-      height: imgWidth,
-      borderRadius: 2,
-    }
+  const imgWidth = useMemo(() => {
+    return Math.min(winWidth * 0.8, (winHeight - statusBarHeight - HEADER_HEIGHT) * 0.5)
   }, [statusBarHeight, winHeight, winWidth])
 
   return (
     <View style={styles.container}>
       <View style={{ ...styles.content, elevation: animated ? 3 : 0 }}>
-        <Image url={pic} nativeID={NAV_SHEAR_NATIVE_IDS.playDetail_pic} style={style} />
+        <PicShapeImage url={pic} nativeID={NAV_SHEAR_NATIVE_IDS.playDetail_pic} size={imgWidth} />
       </View>
       <LyricMini />
     </View>
