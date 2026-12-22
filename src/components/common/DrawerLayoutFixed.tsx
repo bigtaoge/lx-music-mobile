@@ -1,5 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
-import { Dimensions, DrawerLayoutAndroid, type DrawerLayoutAndroidProps, View, type LayoutChangeEvent, Modal, Animated, TouchableOpacity, Platform } from 'react-native'
+import { Dimensions, DrawerLayoutAndroid, type DrawerLayoutAndroidProps, View, type LayoutChangeEvent, Animated, TouchableOpacity, Platform } from 'react-native'
 // import { getWindowSise } from '@/utils/tools'
 import { usePageVisible } from '@/store/common/hook'
 import { useWindowSize } from '@/utils/hooks'
@@ -17,7 +17,7 @@ export interface DrawerLayoutFixedType {
   fixWidth: () => void
 }
 
-const DrawerLayoutFixed = forwardRef<DrawerLayoutFixedType, Props>(({ visibleNavNames, widthPercentage, widthPercentageMax, children, drawerPosition, renderNavigationView, ...props }, ref) => {
+const DrawerLayoutFixed = forwardRef<DrawerLayoutFixedType, Props>(({ visibleNavNames, widthPercentage, widthPercentageMax, children, drawerPosition, drawerBackgroundColor, renderNavigationView, ...props }, ref) => {
   const drawerLayoutRef = useRef<DrawerLayoutAndroid>(null)
   const [w, setW] = useState<number | `${number}%`>('100%')
   // 安卓：抽屉宽按容器宽度算（原逻辑，handleLayout 里量）。
@@ -142,22 +142,29 @@ const DrawerLayoutFixed = forwardRef<DrawerLayoutFixedType, Props>(({ visibleNav
         <View style={{ marginRight: w == '100%' ? 0 : -1, flex: 1 }}>
           {children}
         </View>
-        <Modal
-          visible={iosVisible}
-          transparent
-          animationType="none"
-          supportedOrientations={['portrait', 'landscape']}
-          onRequestClose={closeIosDrawer}
+        {/* 不能用 Modal：Modal 关闭时子组件会被卸载，抽屉内容（我的列表/歌单标签）
+            靠打开事件做懒初始化，挂载时事件已经发完了，内容永远不渲染，
+            只剩右侧遮罩。改成常驻挂载的绝对定位覆盖层，和安卓
+            DrawerLayoutAndroid 一样内容一直在，关闭时 display:none 隐藏。 */}
+        <View
+          pointerEvents={iosVisible ? 'auto' : 'none'}
+          style={{
+            position: 'absolute',
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+            flexDirection: isRight ? 'row-reverse' : 'row',
+            display: iosVisible ? 'flex' : 'none',
+          }}
         >
-          <View style={{ flex: 1, flexDirection: isRight ? 'row-reverse' : 'row' }}>
-            <Animated.View style={{ width: drawerWidth, transform: [{ translateX }] }}>
-              {renderNavigationView?.()}
-            </Animated.View>
-            <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={closeIosDrawer}>
-              <Animated.View style={{ flex: 1, backgroundColor: '#000', opacity: backdropOpacity }} />
-            </TouchableOpacity>
-          </View>
-        </Modal>
+          <Animated.View style={{ width: drawerWidth, backgroundColor: drawerBackgroundColor, transform: [{ translateX }] }}>
+            {renderNavigationView?.()}
+          </Animated.View>
+          <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={closeIosDrawer}>
+            <Animated.View style={{ flex: 1, backgroundColor: '#000', opacity: backdropOpacity }} />
+          </TouchableOpacity>
+        </View>
       </View>
     )
   }
