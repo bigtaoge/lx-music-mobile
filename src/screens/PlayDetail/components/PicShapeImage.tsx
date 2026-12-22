@@ -29,6 +29,11 @@ export default memo(({ url, size, nativeID }: {
   const angleRef = useRef(sharedAngle)
 
   useEffect(() => {
+    // 渲染时读到的 sharedAngle 可能是旧值：转屏时新实例先渲染、
+    // 旧实例的卸载清理后执行，最新角度是清理时才写入的。
+    // React 先跑全部被动清理再跑新 effect，这里重新取一次才是最新值。
+    angleRef.current = sharedAngle
+    rotate.setValue(sharedAngle)
     if (!isCircle || !isPlay) return
     let stopped = false
     let anim: Animated.CompositeAnimation | null = null
