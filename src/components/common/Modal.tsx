@@ -87,6 +87,7 @@ export default forwardRef<ModalType, ModalProps>(({
       statusBarTranslucent={true}
       visible={visible}
       onRequestClose={handleRequestClose}
+      supportedOrientations={['portrait', 'landscape']}
       {...props}
     >
       {/* <StatusBar /> */}
