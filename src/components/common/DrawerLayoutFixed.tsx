@@ -123,7 +123,7 @@ const DrawerLayoutFixed = forwardRef<DrawerLayoutFixedType, Props>(({ visibleNav
 
   // iOS：DrawerLayoutAndroid 是安卓专用的，iOS 上没有这个原生组件，
   // 点左上角菜单调 openDrawer 会报 undefined is not a function。
-  // iOS 改用 Modal + 侧滑动画实现抽屉，安卓保持原样。
+  // iOS 改用常驻挂载的绝对定位覆盖层 + 侧滑动画实现抽屉，安卓保持原样。
   if (Platform.OS == 'ios') {
     const isRight = drawerPosition == 'right'
     const translateX = slideAnim.interpolate({

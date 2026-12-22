@@ -37,7 +37,7 @@ export default memo(({ componentId }: { componentId: string }) => {
   return (
     <View style={{ ...styles.container, height: contentHeight }}>
       <View style={{ ...styles.content, elevation: animated ? 3 : 0 }}>
-<PicShapeImage url={pic} nativeID={NAV_SHEAR_NATIVE_IDS.playDetail_pic} size={imgWidth} />
+        <PicShapeImage url={pic} nativeID={NAV_SHEAR_NATIVE_IDS.playDetail_pic} size={imgWidth} />
       </View>
     </View>
   )

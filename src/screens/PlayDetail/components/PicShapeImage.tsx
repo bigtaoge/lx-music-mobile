@@ -7,6 +7,11 @@ import { useIsPlay } from '@/store/player/hook'
 // 一圈时长（毫秒）
 const ROTATE_DURATION = 20000
 
+// 当前角度（圈数）放模块级共享：竖屏/横屏是两棵树，转屏会卸载重挂，
+// 退出播放页再进来也一样；角度只存组件实例里就会跳回 0 度。
+// 新实例挂载时用它初始化 angleRef 和 Animated.Value，接着原来的角度转。
+let sharedAngle = 0
+
 export default memo(({ url, size, nativeID }: {
   url?: string | number | null
   size: number
@@ -16,11 +21,12 @@ export default memo(({ url, size, nativeID }: {
   const isPlay = useIsPlay()
   const isCircle = shape == 'circle'
 
-  const rotate = useRef(new Animated.Value(0)).current
+  // 初始值同步模块级角度，转屏/重进不跳回 0 度
+  const rotate = useRef(new Animated.Value(sharedAngle)).current
   // 当前角度（圈数）。不靠 Animated.Value 监听回读：useNativeDriver 下
   // 监听回调不保证送达，读到旧值会让下一段 toValue 等于当前角度而停转。
   // 角度全程确定性计算：段终点已知，暂停时按已播时长算冻结角。
-  const angleRef = useRef(0)
+  const angleRef = useRef(sharedAngle)
 
   useEffect(() => {
     if (!isCircle || !isPlay) return
@@ -59,6 +65,7 @@ export default memo(({ url, size, nativeID }: {
         if (stopped || gen != generation) return
         // 段终点角度是确定的，不依赖监听回读
         angleRef.current = finished ? to : currentAngle()
+        sharedAngle = angleRef.current
         segment = null
         if (finished) {
           run()
@@ -76,6 +83,7 @@ export default memo(({ url, size, nativeID }: {
       if (stopped || !segment) return
       if (Date.now() - segment.startAt > segment.duration + 3000) {
         angleRef.current = currentAngle()
+        sharedAngle = angleRef.current
         segment = null
         generation++
         anim?.stop()
@@ -88,8 +96,10 @@ export default memo(({ url, size, nativeID }: {
       generation++
       if (watchdog) clearInterval(watchdog)
       if (retryTimer) clearTimeout(retryTimer)
-      // 暂停/切歌/卸载：按已播时长算冻结角，停在当前角度
-      angleRef.current = currentAngle()
+      // 暂停/切歌/卸载：按已播时长算冻结角，停在当前角度；
+      // 取小数部分存模块级，角度不无限增长，转屏/重进接着转
+      angleRef.current = currentAngle() % 1
+      sharedAngle = angleRef.current
       segment = null
       anim?.stop()
       rotate.setValue(angleRef.current)

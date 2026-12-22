@@ -41,13 +41,13 @@ export default memo(() => {
   const sizeRef = useRef([0, 0])
   const dimensionsChangedRef = useRef(true)
   // 窗口尺寸变化后（转屏）：更新状态栏高度，并把新尺寸发给全 App
-  //（首页靠它判断横竖屏、抽屉靠它算宽度）。
+  // （首页靠它判断横竖屏、抽屉靠它算宽度）。
   const applySize = useCallback((winHeight: number, layout: { width: number, height: number }) => {
     dimensionsChangedRef.current = false
     // iOS 旋转竞态：多个页面（PlayDetail、其内嵌层、底下 Home）的 SizeView
     // 都会往全局尺寸里写，事件顺序不确定，偶发旧的竖屏布局在新尺寸之后
     // 写入、把横屏覆盖回去，之后再没事件纠正，界面就卡在竖屏布局
-    //（背景只铺半屏）。写入前和系统窗口尺寸交叉校验：方向不一致说明
+    // （背景只铺半屏）。写入前和系统窗口尺寸交叉校验：方向不一致说明
     // 这份布局是旋转前的旧值，直接以系统尺寸为准。
     let effectiveLayout = layout
     if (Platform.OS == 'ios') {
