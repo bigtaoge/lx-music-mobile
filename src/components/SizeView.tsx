@@ -12,6 +12,20 @@ const safeAreaTopRef = { current: 0 }
 const safeAreaBottomRef = { current: 0 }
 const safeAreaHorizontalRef = { current: { left: 0, right: 0 } }
 
+// 延迟自愈定时器放模块级共享：旋转会让 Vertical/Horizontal 整棵树切换，
+// 旧 SizeView 卸载时若清掉自己的定时器，自愈就永远不执行。
+// 共享定时器不随实例卸载取消；到期后以系统尺寸为准强制重新通知所有订阅者，
+// 即使全局尺寸已经是对的，也能纠正通知过程中被跳过的组件。
+let healTimer: ReturnType<typeof setTimeout> | null = null
+const scheduleSizeHeal = () => {
+  if (healTimer) clearTimeout(healTimer)
+  healTimer = setTimeout(() => {
+    healTimer = null
+    const win = Dimensions.get('window')
+    windowSizeTools.setWindowSize(win.width, win.height, true)
+  }, 300)
+}
+
 const getStatusbarHeight = (winHeight: number, layoutHeight: number) => {
   if (Platform.OS == 'ios') return safeAreaTopRef.current
   const height = (!settingState.setting['common.alwaysKeepStatusbarHeight'] &&
@@ -26,7 +40,6 @@ export default memo(() => {
   const currentHeightRef = useRef(commonState.statusbarHeight)
   const sizeRef = useRef([0, 0])
   const dimensionsChangedRef = useRef(true)
-  const healTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // 窗口尺寸变化后（转屏）：更新状态栏高度，并把新尺寸发给全 App
   //（首页靠它判断横竖屏、抽屉靠它算宽度）。
   const applySize = useCallback((winHeight: number, layout: { width: number, height: number }) => {
@@ -113,21 +126,14 @@ export default memo(() => {
 
   useEffect(() => {
     // let timeout: NodeJS.Timeout | null = null
-    const subscription = Dimensions.addEventListener('change', () => {
+    const subscription = Dimensions.addEventListener('change', ({ window: win }) => {
       dimensionsChangedRef.current = true
       // iOS：布局事件可能先于 Dimensions 事件到、也可能之后再也不来，
       // 这里直接用系统尺寸应用一次兜底，保证最终尺寸一定是对的；安卓不动。
       if (Platform.OS == 'ios') {
-        const { width, height } = Dimensions.get('window')
-        applySize(height, { width, height })
-        // 延迟自愈：旋转动画期间可能还有迟到的旧布局事件写入，
-        // 300ms 后再读一次系统尺寸应用，覆盖掉竞态写入的旧值。
-        if (healTimerRef.current) clearTimeout(healTimerRef.current)
-        healTimerRef.current = setTimeout(() => {
-          healTimerRef.current = null
-          const win = Dimensions.get('window')
-          applySize(win.height, { width: win.width, height: win.height })
-        }, 300)
+        // 用事件载荷的尺寸，不读 Dimensions.get 缓存（动画期可能还是旧值）。
+        applySize(win.height, { width: win.width, height: win.height })
+        scheduleSizeHeal()
       }
       // if (timeout) clearTimeout(timeout)
       // timeout = setTimeout(() => {
@@ -150,7 +156,6 @@ export default memo(() => {
     global.state_event.on('configUpdated', handleSettingUpdate)
 
     return () => {
-      if (healTimerRef.current) clearTimeout(healTimerRef.current)
       subscription.remove()
       global.state_event.off('configUpdated', handleSettingUpdate)
     }

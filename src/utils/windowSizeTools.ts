@@ -25,7 +25,8 @@ export const windowSizeTools = {
     this.listeners.push(handler)
 
     return () => {
-      this.listeners.splice(this.listeners.indexOf(handler), 1)
+      const index = this.listeners.indexOf(handler)
+      if (index >= 0) this.listeners.splice(index, 1)
     }
   },
   async init() {
@@ -54,11 +55,16 @@ export const windowSizeTools = {
     // console.log('init windowSizeTools')
     return size
   },
-  setWindowSize(width: number, height: number) {
-    this.size = {
+  setWindowSize(width: number, height: number, force = false) {
+    const size = {
       width: Math.round(width),
       height: Math.round(height),
     }
-    for (const handler of this.listeners) handler(this.size)
+    if (!force && size.width == this.size.width && size.height == this.size.height) return
+    this.size = size
+    // 必须遍历副本：通知过程中组件会因横竖屏切换卸载/挂载，
+    // 订阅列表被 splice/push 修改，遍历原数组会跳过下一个订阅者，
+    // 被跳过的组件就永远停留在旧尺寸（主页空白、播放条挤压）。
+    for (const handler of [...this.listeners]) handler(this.size)
   },
 }
