@@ -26,13 +26,27 @@ export default memo(() => {
   const currentHeightRef = useRef(commonState.statusbarHeight)
   const sizeRef = useRef([0, 0])
   const dimensionsChangedRef = useRef(true)
+  const healTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // 窗口尺寸变化后（转屏）：更新状态栏高度，并把新尺寸发给全 App
   //（首页靠它判断横竖屏、抽屉靠它算宽度）。
   const applySize = useCallback((winHeight: number, layout: { width: number, height: number }) => {
     dimensionsChangedRef.current = false
+    // iOS 旋转竞态：多个页面（PlayDetail、其内嵌层、底下 Home）的 SizeView
+    // 都会往全局尺寸里写，事件顺序不确定，偶发旧的竖屏布局在新尺寸之后
+    // 写入、把横屏覆盖回去，之后再没事件纠正，界面就卡在竖屏布局
+    //（背景只铺半屏）。写入前和系统窗口尺寸交叉校验：方向不一致说明
+    // 这份布局是旋转前的旧值，直接以系统尺寸为准。
+    let effectiveLayout = layout
+    if (Platform.OS == 'ios') {
+      const win = Dimensions.get('window')
+      if ((layout.width > layout.height) != (win.width > win.height)) {
+        effectiveLayout = { width: win.width, height: win.height }
+        winHeight = win.height
+      }
+    }
     // console.log(layout, size)
-    sizeRef.current = [winHeight, layout.height]
-    const height = getStatusbarHeight(winHeight, layout.height)
+    sizeRef.current = [winHeight, effectiveLayout.height]
+    const height = getStatusbarHeight(winHeight, effectiveLayout.height)
 
     if (currentHeightRef.current != height) {
       currentHeightRef.current = height
@@ -40,8 +54,8 @@ export default memo(() => {
     }
     // console.log(layout, size)
     const currentSize = windowSizeTools.getSize()
-    if (currentSize.width != layout.width || currentSize.height != layout.height) {
-      windowSizeTools.setWindowSize(layout.width, layout.height)
+    if (currentSize.width != effectiveLayout.width || currentSize.height != effectiveLayout.height) {
+      windowSizeTools.setWindowSize(effectiveLayout.width, effectiveLayout.height)
     }
   }, [])
   const handleLayout = useCallback(({ nativeEvent: { layout } }: LayoutChangeEvent | { nativeEvent: { layout: { width: number, height: number } } }) => {
@@ -106,6 +120,14 @@ export default memo(() => {
       if (Platform.OS == 'ios') {
         const { width, height } = Dimensions.get('window')
         applySize(height, { width, height })
+        // 延迟自愈：旋转动画期间可能还有迟到的旧布局事件写入，
+        // 300ms 后再读一次系统尺寸应用，覆盖掉竞态写入的旧值。
+        if (healTimerRef.current) clearTimeout(healTimerRef.current)
+        healTimerRef.current = setTimeout(() => {
+          healTimerRef.current = null
+          const win = Dimensions.get('window')
+          applySize(win.height, { width: win.width, height: win.height })
+        }, 300)
       }
       // if (timeout) clearTimeout(timeout)
       // timeout = setTimeout(() => {
@@ -128,6 +150,7 @@ export default memo(() => {
     global.state_event.on('configUpdated', handleSettingUpdate)
 
     return () => {
+      if (healTimerRef.current) clearTimeout(healTimerRef.current)
       subscription.remove()
       global.state_event.off('configUpdated', handleSettingUpdate)
     }
