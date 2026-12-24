@@ -19,6 +19,9 @@ export const useStatusbarHeight = () => {
   const [value, update] = useState(state.statusbarHeight)
 
   useEffect(() => {
+    // 挂载间隙可能错过更新（旋转时整棵树切换重挂），主动同步一次，
+    // 否则左右安全区会停在横屏的 59、竖屏内容被双侧挤压。
+    update(state.statusbarHeight)
     global.state_event.on('statusbarHeightUpdated', update)
     return () => {
       global.state_event.off('statusbarHeightUpdated', update)
@@ -32,6 +35,9 @@ export const useSafeAreaBottomHeight = () => {
   const [value, update] = useState(state.safeAreaBottomHeight)
 
   useEffect(() => {
+    // 挂载间隙可能错过更新（旋转时整棵树切换重挂），主动同步一次，
+    // 否则左右安全区会停在横屏的 59、竖屏内容被双侧挤压。
+    update(state.safeAreaBottomHeight)
     global.state_event.on('safeAreaBottomHeightUpdated', update)
     return () => {
       global.state_event.off('safeAreaBottomHeightUpdated', update)
@@ -45,6 +51,9 @@ export const useSafeAreaHorizontalInsets = () => {
   const [value, update] = useState(state.safeAreaHorizontalInsets)
 
   useEffect(() => {
+    // 挂载间隙可能错过更新（旋转时整棵树切换重挂），主动同步一次，
+    // 否则左右安全区会停在横屏的 59、竖屏内容被双侧挤压。
+    update(state.safeAreaHorizontalInsets)
     global.state_event.on('safeAreaHorizontalInsetsUpdated', update)
     return () => {
       global.state_event.off('safeAreaHorizontalInsetsUpdated', update)

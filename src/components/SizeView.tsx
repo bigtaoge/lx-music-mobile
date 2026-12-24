@@ -16,14 +16,18 @@ const safeAreaHorizontalRef = { current: { left: 0, right: 0 } }
 // 旧 SizeView 卸载时若清掉自己的定时器，自愈就永远不执行。
 // 共享定时器不随实例卸载取消；到期后以系统尺寸为准强制重新通知所有订阅者，
 // 即使全局尺寸已经是对的，也能纠正通知过程中被跳过的组件。
-let healTimer: ReturnType<typeof setTimeout> | null = null
+let healTimers: Array<ReturnType<typeof setTimeout>> = []
 const scheduleSizeHeal = () => {
-  if (healTimer) clearTimeout(healTimer)
-  healTimer = setTimeout(() => {
-    healTimer = null
-    const win = Dimensions.get('window')
-    windowSizeTools.setWindowSize(win.width, win.height, true)
-  }, 300)
+  healTimers.forEach(timer => { clearTimeout(timer) })
+  healTimers = []
+  // 两段自愈：300ms 覆盖转屏动画期，800ms 覆盖旧页面卸载的迟到布局事件。
+  // 只跑一段时，迟到事件在自愈之后把旧尺寸写回，就再没人纠正。
+  for (const delay of [300, 800]) {
+    healTimers.push(setTimeout(() => {
+      const win = Dimensions.get('window')
+      windowSizeTools.setWindowSize(win.width, win.height, true)
+    }, delay))
+  }
 }
 
 const getStatusbarHeight = (winHeight: number, layoutHeight: number) => {
@@ -45,16 +49,18 @@ export default memo(() => {
   const applySize = useCallback((winHeight: number, layout: { width: number, height: number }) => {
     dimensionsChangedRef.current = false
     // iOS 旋转竞态：多个页面（PlayDetail、其内嵌层、底下 Home）的 SizeView
-    // 都会往全局尺寸里写，事件顺序不确定，偶发旧的竖屏布局在新尺寸之后
-    // 写入、把横屏覆盖回去，之后再没事件纠正，界面就卡在竖屏布局
-    // （背景只铺半屏）。写入前和系统窗口尺寸交叉校验：方向不一致说明
-    // 这份布局是旋转前的旧值，直接以系统尺寸为准。
-    let effectiveLayout = layout
+    // 都会往全局尺寸里写，事件顺序不确定。写入前和系统窗口尺寸交叉校验：
+    // 方向不一致时，这份布局和 Dimensions 缓存必有一方是旋转前的旧值，
+    // 但分不清是哪一方（缓存也可能滞后于布局事件）。以前以缓存为准写入，
+    // 缓存滞后时反而把旧尺寸写回全局、且自愈已跑完，界面永久卡在旧方向
+    // （竖屏主页空白、播放条挤左下）。现在方向不一致就整份忽略，
+    // 并调度两段自愈，等尺寸稳定后以系统尺寸为准强制纠正。
+    const effectiveLayout = layout
     if (Platform.OS == 'ios') {
       const win = Dimensions.get('window')
       if ((layout.width > layout.height) != (win.width > win.height)) {
-        effectiveLayout = { width: win.width, height: win.height }
-        winHeight = win.height
+        scheduleSizeHeal()
+        return
       }
     }
     // console.log(layout, size)

@@ -12,6 +12,9 @@
 #import <ReactNativeNavigation/ReactNativeNavigation.h>
 #import <Security/Security.h>
 #import <AVFoundation/AVFoundation.h>
+#import <AVKit/AVKit.h>
+#import <React/RCTViewManager.h>
+#import <React/RCTConvert.h>
 #import <Accelerate/Accelerate.h>
 #import <MediaPlayer/MediaPlayer.h>
 #import <JavaScriptCore/JavaScriptCore.h>
@@ -1935,3 +1938,35 @@ RCT_EXPORT_METHOD(openDocument:(NSDictionary *)options
 
 @end
 
+
+// ============================================================================
+// LXRoutePickerManager — iOS 输出设备选择按钮（AVRoutePickerView）
+// JS 侧：src/components/common/RoutePicker.tsx，requireNativeComponent('LXRoutePicker')
+// 点按弹出系统选择框：扬声器 / 耳机 / AirPlay。不动播放链路。
+// ============================================================================
+@interface LXRoutePickerManager : RCTViewManager
+@end
+
+@implementation LXRoutePickerManager
+
+RCT_EXPORT_MODULE()
+
+- (UIView *)view
+{
+  AVRoutePickerView *picker = [[AVRoutePickerView alloc] init];
+  picker.prioritizesVideoDevices = NO;
+  picker.backgroundColor = [UIColor clearColor];
+  return picker;
+}
+
+RCT_CUSTOM_VIEW_PROPERTY(tintColor, UIColor, AVRoutePickerView)
+{
+  view.tintColor = json ? [RCTConvert UIColor:json] : nil;
+}
+
+RCT_CUSTOM_VIEW_PROPERTY(activeTintColor, UIColor, AVRoutePickerView)
+{
+  view.activeTintColor = json ? [RCTConvert UIColor:json] : nil;
+}
+
+@end

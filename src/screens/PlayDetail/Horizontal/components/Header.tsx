@@ -15,6 +15,7 @@ import Btn from './Btn'
 import SettingPopup, { type SettingPopupType } from '../../components/SettingPopup'
 import DesktopLyricBtn from './DesktopLyricBtn'
 import DownloadBtn from './DownloadBtn'
+import RoutePicker from '@/components/common/RoutePicker'
 
 export const HEADER_HEIGHT = scaleSizeH(_HEADER_HEIGHT)
 
@@ -50,6 +51,7 @@ export default memo(() => {
         <Title />
         {Platform.OS == 'ios' ? <DownloadBtn /> : <DesktopLyricBtn />}
         <CommentBtn />
+        <RoutePicker />
         <Btn icon="slider" onPress={showSetting} />
       </View>
       <SettingPopup ref={popupRef} position="left" direction="horizontal" width="35%" />
