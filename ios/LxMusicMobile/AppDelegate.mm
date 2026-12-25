@@ -1989,9 +1989,17 @@ RCT_EXPORT_MODULE()
     NSString *title = [info[MPMediaItemPropertyTitle] isKindOfClass:[NSString class]] ? info[MPMediaItemPropertyTitle] : nil;
     if (title.length > 0) {
       NSNumber *rate = [info[MPNowPlayingInfoPropertyPlaybackRate] isKindOfClass:[NSNumber class]] ? info[MPNowPlayingInfoPropertyPlaybackRate] : nil;
+      // 呈现前重新发布一遍 info 再设状态，并确保会话激活、远程命令可用，
+      // 让系统把本 app 认作当前 Now Playing 来源。
+      [[AVAudioSession sharedInstance] setActive:YES error:nil];
+      center.nowPlayingInfo = info;
       center.playbackState = (rate != nil && rate.doubleValue > 0)
         ? MPNowPlayingPlaybackStatePlaying
         : MPNowPlayingPlaybackStatePaused;
+      MPRemoteCommandCenter *commandCenter = [MPRemoteCommandCenter sharedCommandCenter];
+      commandCenter.playCommand.enabled = YES;
+      commandCenter.pauseCommand.enabled = YES;
+      commandCenter.togglePlayPauseCommand.enabled = YES;
     }
   }
 }

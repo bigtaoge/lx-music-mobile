@@ -117,6 +117,28 @@ def lx_patch_swift_audio_player_access(installer)
 end
 
 
+def lx_patch_swift_audio_nowplaying_state(installer)
+  # NowPlayingInfoController.set 是异步 barrier：fix2 在 updateNowPlayingMetadata
+  # 里同步设 playbackState，随后 barrier 才把 _info 写进 MPNowPlayingInfoCenter，
+  # 状态被这次写入盖掉，输出弹框仍显示「未在播放」。改在 controller 每次写完
+  # info 后按 _info 里的速率同步 playbackState，时序上保证最后写的是状态。
+  controller_path = Dir.glob(File.join(installer.sandbox.root.to_s, '**', 'NowPlayingInfoController.swift'))
+    .find { |file| file.include?('SwiftAudioEx') || file.include?('SwiftAudio') }
+  unless controller_path
+    raise 'LX patch failed: SwiftAudio nowplaying state patch, NowPlayingInfoController.swift not found'
+  end
+  source = File.binread(controller_path)
+  anchor = "            self._infoCenter.nowPlayingInfo = self._info"
+  replacement = anchor + "\n            if #available(iOS 13.0, *) {\n                let lxRate = (self._info[MPNowPlayingInfoPropertyPlaybackRate] as? NSNumber)?.doubleValue ?? 0\n                MPNowPlayingInfoCenter.default().playbackState = self._info.isEmpty ? .stopped : (lxRate > 0 ? .playing : .paused)\n            }"
+  return if source.include?(replacement)
+  unless source.include?(anchor)
+    raise "LX patch failed: SwiftAudio nowplaying state patch, anchor not found in #{controller_path}"
+  end
+  File.binwrite(controller_path, source.gsub(anchor, replacement))
+  Pod::UI.puts "Patched SwiftAudio nowplaying state: #{controller_path}".green
+end
+
+
 def lx_patch_trackplayer_queue_index(installer)
   # 注意：react-native-track-player 是本地 pod（来自 node_modules），它的源码不一定在 Pods 下面，
   # 可能还留在 node_modules/react-native-track-player/ios/ 里。两个地方都要找。
@@ -252,6 +274,7 @@ target 'LxMusicMobile' do
     lx_patch_swift_audio_player_access(installer)
     lx_patch_trackplayer_queue_index(installer)
   lx_patch_trackplayer_nowplaying(installer)
+    lx_patch_swift_audio_nowplaying_state(installer)
 
     # 统一各 Pod 的最低 iOS 版本，避免部署目标不一致导致编译失败
     installer.pods_project.targets.each do |target|
