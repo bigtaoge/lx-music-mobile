@@ -129,8 +129,11 @@ def lx_patch_swift_audio_nowplaying_state(installer)
   end
   source = File.binread(controller_path)
   anchor = "            self._infoCenter.nowPlayingInfo = self._info"
-  replacement = anchor + "\n            if #available(iOS 13.0, *) {\n                let lxRate = (self._info[MPNowPlayingInfoPropertyPlaybackRate] as? NSNumber)?.doubleValue ?? 0\n                MPNowPlayingInfoCenter.default().playbackState = self._info.isEmpty ? .stopped : (lxRate > 0 ? .playing : .paused)\n            }"
-  return if source.include?(replacement)
+  # fix4: 弹框头部判定还缺 MediaType/DefaultPlaybackRate（锁屏不依赖，RoutePicker
+  # 可能依赖）。发布前注入 _info，保证每次写入都带。playbackState 在 iOS 基本
+  # 无效，保留无害。
+  replacement = "            if !self._info.isEmpty {\n                self._info[MPNowPlayingInfoPropertyMediaType] = NSNumber(value: MPNowPlayingInfoMediaType.audio.rawValue)\n                self._info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = NSNumber(value: 1.0)\n            }\n" + anchor + "\n            if #available(iOS 13.0, *) {\n                let lxRate = (self._info[MPNowPlayingInfoPropertyPlaybackRate] as? NSNumber)?.doubleValue ?? 0\n                MPNowPlayingInfoCenter.default().playbackState = self._info.isEmpty ? .stopped : (lxRate > 0 ? .playing : .paused)\n            }"
+  return if source.include?(replacement) || source.include?('MPNowPlayingInfoPropertyMediaType')
   unless source.include?(anchor)
     raise "LX patch failed: SwiftAudio nowplaying state patch, anchor not found in #{controller_path}"
   end
