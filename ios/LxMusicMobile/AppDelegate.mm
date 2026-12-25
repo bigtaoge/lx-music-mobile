@@ -505,6 +505,19 @@ static NSURLSessionDataTask *LXNowPlayingArtworkTask = nil;
 static NSMutableDictionary *LXNowPlayingInfoCache = nil;
 static NSString *LXNowPlayingArtworkPath = nil;
 static NSUInteger LXNowPlayingArtworkRequestId = 0;
+// 长音频路由策略重申：TrackPlayer setupPlayer/播放时会用不带
+// routeSharingPolicy 的 setCategory 覆盖，picker view 创建时设一次不够。
+// 启动、picker 创建、弹框呈现前各重申一次。
+static void LXEnsureLongFormAudioSession(void) {
+  AVAudioSession *session = [AVAudioSession sharedInstance];
+  if (session.routeSharingPolicy != AVAudioSessionRouteSharingPolicyLongFormAudio) {
+    [session setCategory:AVAudioSessionCategoryPlayback
+                    mode:AVAudioSessionModeDefault
+           routeSharingPolicy:AVAudioSessionRouteSharingPolicyLongFormAudio
+                 options:session.categoryOptions
+                   error:nil];
+  }
+}
 static MPNowPlayingPlaybackState LXNowPlayingState = MPNowPlayingPlaybackStateStopped;
 static BOOL LXIsReceivingRemoteControlEvents = NO;
 static NSString * const LXTrackPlayerLifecycleNotificationName = @"LXTrackPlayerLifecycle";
@@ -1291,6 +1304,7 @@ RCT_REMAP_METHOD(sha1, sha1:(NSString *)input resolver:(RCTPromiseResolveBlock)r
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions
 {
+  LXEnsureLongFormAudioSession();
   LXRegisterTrackPlayerLifecycleObserver();
   RCTBridge *bridge = [[RCTBridge alloc] initWithDelegate:self launchOptions:launchOptions];
   [ReactNativeNavigation bootstrapWithBridge:bridge];
@@ -1944,7 +1958,7 @@ RCT_EXPORT_METHOD(openDocument:(NSDictionary *)options
 // JS 侧：src/components/common/RoutePicker.tsx，requireNativeComponent('LXRoutePicker')
 // 点按弹出系统选择框：扬声器 / 耳机 / AirPlay。不动播放链路。
 // ============================================================================
-@interface LXRoutePickerManager : RCTViewManager
+@interface LXRoutePickerManager : RCTViewManager <AVRoutePickerViewDelegate>
 @end
 
 @implementation LXRoutePickerManager
@@ -1955,18 +1969,31 @@ RCT_EXPORT_MODULE()
 {
   // 长音频路由策略：让系统把本 app 认定为正在播放的 Now Playing 来源，
   // 否则输出选择弹框顶部显示「未在播放」。只设策略，不动播放链路。
-  AVAudioSession *session = [AVAudioSession sharedInstance];
-  if (session.routeSharingPolicy != AVAudioSessionRouteSharingPolicyLongFormAudio) {
-    [session setCategory:AVAudioSessionCategoryPlayback
-                    mode:AVAudioSessionModeDefault
-           routeSharingPolicy:AVAudioSessionRouteSharingPolicyLongFormAudio
-                 options:0
-                   error:nil];
-  }
+  LXEnsureLongFormAudioSession();
   AVRoutePickerView *picker = [[AVRoutePickerView alloc] init];
+  picker.delegate = self;
   picker.prioritizesVideoDevices = NO;
   picker.backgroundColor = [UIColor clearColor];
   return picker;
+}
+
+- (void)routePickerViewWillBeginPresentingRoutes:(AVRoutePickerView *)routePickerView
+{
+  // 弹框呈现前最后一刻重申：策略 + Now Playing 播放状态。
+  // 真正写 nowPlayingInfo 的是 TrackPlayer 的 controller，它不设 playbackState，
+  // 系统因此把弹框顶部判成「未在播放」。按现有 info 的速率补状态，不改内容。
+  LXEnsureLongFormAudioSession();
+  if (@available(iOS 13.0, *)) {
+    MPNowPlayingInfoCenter *center = [MPNowPlayingInfoCenter defaultCenter];
+    NSDictionary *info = center.nowPlayingInfo;
+    NSString *title = [info[MPMediaItemPropertyTitle] isKindOfClass:[NSString class]] ? info[MPMediaItemPropertyTitle] : nil;
+    if (title.length > 0) {
+      NSNumber *rate = [info[MPNowPlayingInfoPropertyPlaybackRate] isKindOfClass:[NSNumber class]] ? info[MPNowPlayingInfoPropertyPlaybackRate] : nil;
+      center.playbackState = (rate != nil && rate.doubleValue > 0)
+        ? MPNowPlayingPlaybackStatePlaying
+        : MPNowPlayingPlaybackStatePaused;
+    }
+  }
 }
 
 RCT_CUSTOM_VIEW_PROPERTY(tintColor, UIColor, AVRoutePickerView)
