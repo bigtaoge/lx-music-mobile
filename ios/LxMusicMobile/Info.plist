@@ -79,6 +79,8 @@
 	<array>
 		<string>icomoon.ttf</string>
 	</array>
+	<key>AVInitialRouteSharingPolicy</key>
+	<string>LongFormAudio</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

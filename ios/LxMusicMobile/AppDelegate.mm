@@ -1953,6 +1953,16 @@ RCT_EXPORT_MODULE()
 
 - (UIView *)view
 {
+  // 长音频路由策略：让系统把本 app 认定为正在播放的 Now Playing 来源，
+  // 否则输出选择弹框顶部显示「未在播放」。只设策略，不动播放链路。
+  AVAudioSession *session = [AVAudioSession sharedInstance];
+  if (session.routeSharingPolicy != AVAudioSessionRouteSharingPolicyLongFormAudio) {
+    [session setCategory:AVAudioSessionCategoryPlayback
+                    mode:AVAudioSessionModeDefault
+           routeSharingPolicy:AVAudioSessionRouteSharingPolicyLongFormAudio
+                 options:0
+                   error:nil];
+  }
   AVRoutePickerView *picker = [[AVRoutePickerView alloc] init];
   picker.prioritizesVideoDevices = NO;
   picker.backgroundColor = [UIColor clearColor];
