@@ -13,7 +13,6 @@
 #import <Security/Security.h>
 #import <AVFoundation/AVFoundation.h>
 #import <AVKit/AVKit.h>
-#import <CoreMedia/CoreMedia.h>
 #import <React/RCTViewManager.h>
 #import <React/RCTConvert.h>
 #import <Accelerate/Accelerate.h>
@@ -506,9 +505,7 @@ static NSURLSessionDataTask *LXNowPlayingArtworkTask = nil;
 static NSMutableDictionary *LXNowPlayingInfoCache = nil;
 static NSString *LXNowPlayingArtworkPath = nil;
 static NSUInteger LXNowPlayingArtworkRequestId = 0;
-// 长音频路由策略重申：TrackPlayer setupPlayer/播放时会用不带
-// routeSharingPolicy 的 setCategory 覆盖，picker view 创建时设一次不够。
-// 启动、picker 创建、弹框呈现前各重申一次。
+// 长音频路由策略：启动、picker 创建、弹框呈现前各确保一次。
 static void LXEnsureLongFormAudioSession(void) {
   AVAudioSession *session = [AVAudioSession sharedInstance];
   if (session.routeSharingPolicy != AVAudioSessionRouteSharingPolicyLongFormAudio) {
@@ -2016,8 +2013,7 @@ RCT_EXPORT_MODULE()
 
 - (UIView *)view
 {
-  // 长音频路由策略：让系统把本 app 认定为正在播放的 Now Playing 来源，
-  // 否则输出选择弹框顶部显示「未在播放」。只设策略，不动播放链路。
+  // 长音频路由策略。只设策略，不动播放链路。
   LXEnsureLongFormAudioSession();
   AVRoutePickerView *picker = [[AVRoutePickerView alloc] init];
   picker.delegate = self;
