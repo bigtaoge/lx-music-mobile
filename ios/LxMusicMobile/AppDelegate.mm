@@ -2051,9 +2051,7 @@ static void LXApplyExternalMetadata(AVPlayer *player) {
   MPMediaItemArtwork *artwork = [info[MPMediaItemPropertyArtwork] isKindOfClass:[MPMediaItemArtwork class]]
     ? info[MPMediaItemPropertyArtwork] : nil;
   if (artwork != nil) {
-    CGSize size = artwork.boundsSize;
-    if (size.width < 1 || size.height < 1) size = CGSizeMake(512, 512);
-    UIImage *image = [artwork imageWithSize:size];
+    UIImage *image = [artwork imageWithSize:CGSizeMake(512, 512)];
     NSData *jpeg = image != nil ? UIImageJPEGRepresentation(image, 0.85) : nil;
     if (jpeg.length > 0) {
       [items addObject:LXMakeExternalMetaItem(AVMetadataCommonIdentifierArtwork, jpeg,
