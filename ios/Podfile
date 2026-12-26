@@ -225,9 +225,6 @@ def lx_patch_trackplayer_nowplaying(installer)
   elsif swift.include?(prev2_swift)
     File.binwrite(swift_path, swift.sub(prev2_swift, new_swift))
     Pod::UI.puts "Patched TrackPlayer nowplaying swift (cleanup): #{swift_path}"
-  elsif swift.include?(prev_swift)
-    File.binwrite(swift_path, swift.sub(prev_swift, new_swift))
-    Pod::UI.puts "Patched TrackPlayer nowplaying swift (cleanup): #{swift_path}"
   elsif swift.include?(old_swift)
     File.binwrite(swift_path, swift.sub(old_swift, new_swift))
     Pod::UI.puts "Patched TrackPlayer nowplaying swift: #{swift_path}"
