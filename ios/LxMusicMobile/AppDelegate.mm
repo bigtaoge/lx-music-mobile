@@ -2007,83 +2007,6 @@ RCT_EXPORT_METHOD(openDocument:(NSDictionary *)options
 // JS 侧：src/components/common/RoutePicker.tsx，requireNativeComponent('LXRoutePicker')
 // 点按弹出系统选择框：扬声器 / 耳机 / AirPlay。不动播放链路。
 // ============================================================================
-// TrackPlayer 每次更新元数据时把底层 AVPlayer 发过来（Podfile 补丁），
-// 保存弱引用，弹框呈现前绑给 AVRoutePickerView.player，
-// 让系统知道这个输出框对应哪路播放，否则顶部显示「未在播放」。
-static __weak AVPlayer *LXBoundAVPlayer = nil;
-// AirPlay 接收端与路由弹框头部读的是 AVPlayerItem.externalMetadata，
-// 不是 MPNowPlayingInfo（传 Mac 只显示通用图标、无歌名封面即此因）。
-// 把当前 Now Playing 的标题/歌手/封面同步进 externalMetadata。
-// artist 字段实际是滚动歌词行、每行都变，故按「播放项+标题」去重，
-// 同一首歌只写一次，避免反复 JPEG 编码封面。
-static __weak AVPlayerItem *LXExternalMetaItem = nil;
-static NSString *LXExternalMetaTitle = nil;
-static AVMutableMetadataItem *LXMakeExternalMetaItem(NSString *identifier, id value, NSString *dataType) {
-  AVMutableMetadataItem *item = [[AVMutableMetadataItem alloc] init];
-  item.identifier = identifier;
-  item.value = value;
-  item.extendedLanguageTag = @"und";
-  if (dataType.length > 0) item.dataType = dataType;
-  return item;
-}
-static void LXApplyExternalMetadata(AVPlayer *player) {
-  if (player == nil) return;
-  AVPlayerItem *playerItem = player.currentItem;
-  if (playerItem == nil) return;
-  NSDictionary *info = [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo;
-  NSString *title = [info[MPMediaItemPropertyTitle] isKindOfClass:[NSString class]] ? info[MPMediaItemPropertyTitle] : nil;
-  if (title.length == 0) return;
-  if (LXExternalMetaItem == playerItem && [LXExternalMetaTitle isEqualToString:title] &&
-      playerItem.externalMetadata.count > 0) {
-    return;
-  }
-  NSString *artist = [info[MPMediaItemPropertyArtist] isKindOfClass:[NSString class]] ? info[MPMediaItemPropertyArtist] : nil;
-  NSMutableArray<AVMetadataItem *> *items = [NSMutableArray array];
-  [items addObject:LXMakeExternalMetaItem(AVMetadataCommonIdentifierTitle, title, nil)];
-  if (artist.length > 0) {
-    [items addObject:LXMakeExternalMetaItem(AVMetadataCommonIdentifierArtist, artist, nil)];
-  }
-  MPMediaItemArtwork *artwork = [info[MPMediaItemPropertyArtwork] isKindOfClass:[MPMediaItemArtwork class]]
-    ? info[MPMediaItemPropertyArtwork] : nil;
-  if (artwork != nil) {
-    UIImage *image = [artwork imageWithSize:CGSizeMake(512, 512)];
-    NSData *jpeg = image != nil ? UIImageJPEGRepresentation(image, 0.85) : nil;
-    if (jpeg.length > 0) {
-      [items addObject:LXMakeExternalMetaItem(AVMetadataCommonIdentifierArtwork, jpeg,
-                                              (NSString *)kCMMetadataBaseDataType_JPEG)];
-    }
-  }
-  playerItem.externalMetadata = items;
-  LXExternalMetaItem = playerItem;
-  LXExternalMetaTitle = [title copy];
-}
-static void LXRegisterAVPlayerObserver(void) {
-  static dispatch_once_t onceToken;
-  dispatch_once(&onceToken, ^{
-    [[NSNotificationCenter defaultCenter] addObserverForName:@"LXTrackPlayerAVPlayer"
-                                                      object:nil
-                                                       queue:[NSOperationQueue mainQueue]
-                                                  usingBlock:^(NSNotification *note) {
-      if ([note.object isKindOfClass:[AVPlayer class]]) {
-        LXBoundAVPlayer = (AVPlayer *)note.object;
-        LXApplyExternalMetadata(LXBoundAVPlayer);
-      }
-    }];
-  });
-}
-static void LXBindPickerPlayer(AVRoutePickerView *picker) {
-  AVPlayer *player = LXBoundAVPlayer;
-  if (player == nil || picker == nil) return;
-  // player 属性的可用版本未确认（部署目标 iOS 16），用 KVC 安全绑定，
-  // 不支持的系统上静默跳过、不崩。
-  if ([picker respondsToSelector:NSSelectorFromString(@"setPlayer:")]) {
-    @try {
-      [picker setValue:player forKey:@"player"];
-    } @catch (__unused NSException *exception) {
-    }
-  }
-}
-
 @interface LXRoutePickerManager : RCTViewManager <AVRoutePickerViewDelegate>
 @end
 
@@ -2096,44 +2019,17 @@ RCT_EXPORT_MODULE()
   // 长音频路由策略：让系统把本 app 认定为正在播放的 Now Playing 来源，
   // 否则输出选择弹框顶部显示「未在播放」。只设策略，不动播放链路。
   LXEnsureLongFormAudioSession();
-  LXRegisterAVPlayerObserver();
   AVRoutePickerView *picker = [[AVRoutePickerView alloc] init];
   picker.delegate = self;
   picker.prioritizesVideoDevices = NO;
   picker.backgroundColor = [UIColor clearColor];
-  LXBindPickerPlayer(picker);
   return picker;
 }
 
 - (void)routePickerViewWillBeginPresentingRoutes:(AVRoutePickerView *)routePickerView
 {
-  // 呈现前先绑播放器（此时元数据通知早已把 AVPlayer 发过来）。
-  LXRegisterAVPlayerObserver();
-  LXBindPickerPlayer(routePickerView);
-  LXApplyExternalMetadata(LXBoundAVPlayer);
-  // 弹框呈现前最后一刻重申：策略 + Now Playing 播放状态。
-  // 真正写 nowPlayingInfo 的是 TrackPlayer 的 controller，它不设 playbackState，
-  // 系统因此把弹框顶部判成「未在播放」。按现有 info 的速率补状态，不改内容。
+  // 呈现前重申长音频路由策略。
   LXEnsureLongFormAudioSession();
-  if (@available(iOS 13.0, *)) {
-    MPNowPlayingInfoCenter *center = [MPNowPlayingInfoCenter defaultCenter];
-    NSDictionary *info = center.nowPlayingInfo;
-    NSString *title = [info[MPMediaItemPropertyTitle] isKindOfClass:[NSString class]] ? info[MPMediaItemPropertyTitle] : nil;
-    if (title.length > 0) {
-      NSNumber *rate = [info[MPNowPlayingInfoPropertyPlaybackRate] isKindOfClass:[NSNumber class]] ? info[MPNowPlayingInfoPropertyPlaybackRate] : nil;
-      // 呈现前重新发布一遍 info 再设状态，并确保会话激活、远程命令可用，
-      // 让系统把本 app 认作当前 Now Playing 来源。
-      [[AVAudioSession sharedInstance] setActive:YES error:nil];
-      center.nowPlayingInfo = info;
-      center.playbackState = (rate != nil && rate.doubleValue > 0)
-        ? MPNowPlayingPlaybackStatePlaying
-        : MPNowPlayingPlaybackStatePaused;
-      MPRemoteCommandCenter *commandCenter = [MPRemoteCommandCenter sharedCommandCenter];
-      commandCenter.playCommand.enabled = YES;
-      commandCenter.pauseCommand.enabled = YES;
-      commandCenter.togglePlayPauseCommand.enabled = YES;
-    }
-  }
 }
 
 RCT_CUSTOM_VIEW_PROPERTY(tintColor, UIColor, AVRoutePickerView)

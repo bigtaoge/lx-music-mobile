@@ -98,20 +98,12 @@ def lx_patch_swift_audio_player_access(installer)
   original = source
   source = source.sub("import Foundation\nimport MediaPlayer", "import Foundation\nimport AVFoundation\nimport MediaPlayer") unless source.include?("import AVFoundation")
 
-  # currentPlayerItem：暴露当前播放项；lxAVPlayer：暴露底层 AVPlayer，
-  # 供 App 侧绑给 AVRoutePickerView.player（输出弹框认播放来源）。
+  # currentPlayerItem：暴露当前播放项（后台/锁屏必需）。
   insertions = []
   unless source.include?('public var currentPlayerItem: AVPlayerItem?')
     insertions << <<~'SWIFT'.strip
       public var currentPlayerItem: AVPlayerItem? {
           return wrapper.currentItem
-      }
-    SWIFT
-  end
-  unless source.include?('public var lxAVPlayer: AVPlayer')
-    insertions << <<~'SWIFT'.strip
-      public var lxAVPlayer: AVPlayer {
-          return wrapper.avPlayer
       }
     SWIFT
   end
@@ -131,69 +123,6 @@ def lx_patch_swift_audio_player_access(installer)
   File.binwrite(queued_player_path, source)
   Pod::UI.puts "Patched SwiftAudio queued player access: #{queued_player_path}".green
 end
-
-def lx_patch_swift_audio_external_playback(installer)
-  # 给 wrapper 协议补 avPlayer 要求，让 QueuedAudioPlayer.lxAVPlayer
-  # 能拿到同一个 AVPlayer 实例绑给输出弹框。
-  # allowsExternalPlayback 保持 SwiftAudioEx 默认 false：曾打开试修弹框
-  # 「未在播放」无效，反而打开 App 就在灵动岛主动提醒隔空播放，故回退。
-  # 音频路由走 AVAudioSession，输出选择切换不受影响。
-  protocol_path = Dir.glob(File.join(installer.sandbox.root.to_s, '**', 'AVPlayerWrapperProtocol.swift'))
-    .find { |file| file.include?('SwiftAudioEx') || file.include?('SwiftAudio') }
-  unless protocol_path
-    raise 'LX patch failed: SwiftAudio external playback patch, AVPlayerWrapperProtocol.swift not found'
-  end
-  protocol_source = File.binread(protocol_path)
-  unless protocol_source.include?('var avPlayer: AVPlayer { get }')
-    anchor = '    var currentItem: AVPlayerItem? { get }'
-    unless protocol_source.include?(anchor)
-      raise "LX patch failed: SwiftAudio external playback patch, protocol anchor not found in #{protocol_path}"
-    end
-    File.binwrite(protocol_path, protocol_source.sub(anchor, "#{anchor}\n    \n    var avPlayer: AVPlayer { get }"))
-    Pod::UI.puts "Patched SwiftAudio wrapper protocol avPlayer: #{protocol_path}".green
-  end
-
-  wrapper_path = Dir.glob(File.join(installer.sandbox.root.to_s, '**', 'AVPlayerWrapper.swift'))
-    .find { |file| file.include?('SwiftAudioEx') || file.include?('SwiftAudio') }
-  unless wrapper_path
-    raise 'LX patch failed: SwiftAudio external playback patch, AVPlayerWrapper.swift not found'
-  end
-  wrapper_source = File.binread(wrapper_path)
-  if wrapper_source.include?('self.avPlayer.allowsExternalPlayback = false;')
-    # 已是默认关闭，幂等跳过
-  elsif wrapper_source.include?('self.avPlayer.allowsExternalPlayback = true;')
-    File.binwrite(wrapper_path, wrapper_source.sub('self.avPlayer.allowsExternalPlayback = true;', 'self.avPlayer.allowsExternalPlayback = false;'))
-    Pod::UI.puts "Reverted SwiftAudio allowsExternalPlayback: #{wrapper_path}".green
-  else
-    raise "LX patch failed: SwiftAudio external playback patch, allowsExternalPlayback anchor not found in #{wrapper_path}"
-  end
-end
-
-
-def lx_patch_swift_audio_nowplaying_state(installer)
-  # NowPlayingInfoController.set 是异步 barrier：fix2 在 updateNowPlayingMetadata
-  # 里同步设 playbackState，随后 barrier 才把 _info 写进 MPNowPlayingInfoCenter，
-  # 状态被这次写入盖掉，输出弹框仍显示「未在播放」。改在 controller 每次写完
-  # info 后按 _info 里的速率同步 playbackState，时序上保证最后写的是状态。
-  controller_path = Dir.glob(File.join(installer.sandbox.root.to_s, '**', 'NowPlayingInfoController.swift'))
-    .find { |file| file.include?('SwiftAudioEx') || file.include?('SwiftAudio') }
-  unless controller_path
-    raise 'LX patch failed: SwiftAudio nowplaying state patch, NowPlayingInfoController.swift not found'
-  end
-  source = File.binread(controller_path)
-  anchor = "            self._infoCenter.nowPlayingInfo = self._info"
-  # fix4: 弹框头部判定还缺 MediaType/DefaultPlaybackRate（锁屏不依赖，RoutePicker
-  # 可能依赖）。发布前注入 _info，保证每次写入都带。playbackState 在 iOS 基本
-  # 无效，保留无害。
-  replacement = "            if !self._info.isEmpty {\n                self._info[MPNowPlayingInfoPropertyMediaType] = NSNumber(value: MPNowPlayingInfoMediaType.audio.rawValue)\n                self._info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = NSNumber(value: 1.0)\n            }\n" + anchor + "\n            if #available(iOS 13.0, *) {\n                let lxRate = (self._info[MPNowPlayingInfoPropertyPlaybackRate] as? NSNumber)?.doubleValue ?? 0\n                MPNowPlayingInfoCenter.default().playbackState = self._info.isEmpty ? .stopped : (lxRate > 0 ? .playing : .paused)\n            }"
-  return if source.include?(replacement) || source.include?('MPNowPlayingInfoPropertyMediaType')
-  unless source.include?(anchor)
-    raise "LX patch failed: SwiftAudio nowplaying state patch, anchor not found in #{controller_path}"
-  end
-  File.binwrite(controller_path, source.gsub(anchor, replacement))
-  Pod::UI.puts "Patched SwiftAudio nowplaying state: #{controller_path}".green
-end
-
 
 def lx_patch_trackplayer_queue_index(installer)
   # 注意：react-native-track-player 是本地 pod（来自 node_modules），它的源码不一定在 Pods 下面，
@@ -270,26 +199,27 @@ def lx_patch_trackplayer_nowplaying(installer)
   swift = File.binread(swift_path)
   old_swift = "@objc(updateNowPlayingMetadata:resolver:rejecter:)\n    public func updateNowPlayingMetadata(metadata: [String: Any], resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {\n        Metadata.update(for: player, with: metadata)\n    }"
   prev_swift = "@objc(updateNowPlayingMetadata:playing:resolver:rejecter:)\n    public func updateNowPlayingMetadata(metadata: [String: Any], playing: NSNumber?, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {\n        Metadata.update(for: player, with: metadata)\n        if let playing = playing {\n            player.nowPlayingInfoController.set(keyValue: NowPlayingInfoProperty.playbackRate(playing.boolValue ? 1.0 : 0.0))\n        }\n        resolve(NSNull())\n    }"
-  # 每次元数据更新时重申长音频路由策略 + MPNowPlayingInfoCenter.playbackState：
-  # setupPlayer 的 setCategory 不带 routeSharingPolicy 会覆盖 App 侧设置，
-  # 且 controller 从不设 playbackState，输出选择弹框顶部因此显示「未在播放」。
+  # 每次元数据更新时重申长音频路由策略：setupPlayer 的 setCategory
+  # 不带 routeSharingPolicy 会覆盖 App 侧设置。
   prev2_swift = "@objc(updateNowPlayingMetadata:playing:resolver:rejecter:)\n    public func updateNowPlayingMetadata(metadata: [String: Any], playing: NSNumber?, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {\n        Metadata.update(for: player, with: metadata)\n        if let playing = playing {\n            player.nowPlayingInfoController.set(keyValue: NowPlayingInfoProperty.playbackRate(playing.boolValue ? 1.0 : 0.0))\n            let session = AVAudioSession.sharedInstance()\n            if session.routeSharingPolicy != .longFormAudio {\n                try? session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: session.categoryOptions)\n            }\n            if #available(iOS 13.0, *) {\n                MPNowPlayingInfoCenter.default().playbackState = playing.boolValue ? .playing : .paused\n            }\n        }\n        resolve(NSNull())\n    }"
-  # 再加一件事：把底层 AVPlayer 发通知给 App 侧，绑给 AVRoutePickerView.player，
-  # 让输出弹框知道这个框对应哪路播放（player 是 QueuedAudioPlayer，
-  # lxAVPlayer 由 lx_patch_swift_audio_player_access 暴露）。
+  # prev3：曾加 AVPlayer 通知绑输出弹框（无效，已清理，仅作升级锚点）。
   prev3_swift = "@objc(updateNowPlayingMetadata:playing:resolver:rejecter:)\n    public func updateNowPlayingMetadata(metadata: [String: Any], playing: NSNumber?, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {\n        Metadata.update(for: player, with: metadata)\n        NotificationCenter.default.post(name: Notification.Name(\"LXTrackPlayerAVPlayer\"), object: player.lxAVPlayer)\n        if let playing = playing {\n            player.nowPlayingInfoController.set(keyValue: NowPlayingInfoProperty.playbackRate(playing.boolValue ? 1.0 : 0.0))\n            let session = AVAudioSession.sharedInstance()\n            if session.routeSharingPolicy != .longFormAudio {\n                try? session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: session.categoryOptions)\n            }\n            if #available(iOS 13.0, *) {\n                MPNowPlayingInfoCenter.default().playbackState = playing.boolValue ? .playing : .paused\n            }\n        }\n        resolve(NSNull())\n    }"
-  # 最后一试：补 serviceIdentifier（SwiftAudioEx 0.14.7 NowPlayingInfoProperty
-  # 确有此 case，映射 MPNowPlayingInfoPropertyServiceIdentifier）。mediaType
-  # 已由 fix4 注入 _info，不重复。走 controller.set 并进 _info 保留。
-  new_swift = "@objc(updateNowPlayingMetadata:playing:resolver:rejecter:)\n    public func updateNowPlayingMetadata(metadata: [String: Any], playing: NSNumber?, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {\n        Metadata.update(for: player, with: metadata)\n        player.nowPlayingInfoController.set(keyValues: [NowPlayingInfoProperty.serviceIdentifier(Bundle.main.bundleIdentifier ?? \"lx.music\")])\n        NotificationCenter.default.post(name: Notification.Name(\"LXTrackPlayerAVPlayer\"), object: player.lxAVPlayer)\n        if let playing = playing {\n            player.nowPlayingInfoController.set(keyValue: NowPlayingInfoProperty.playbackRate(playing.boolValue ? 1.0 : 0.0))\n            let session = AVAudioSession.sharedInstance()\n            if session.routeSharingPolicy != .longFormAudio {\n                try? session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: session.categoryOptions)\n            }\n            if #available(iOS 13.0, *) {\n                MPNowPlayingInfoCenter.default().playbackState = playing.boolValue ? .playing : .paused\n            }\n        }\n        resolve(NSNull())\n    }"
+  # 清理（2026-12-26）：serviceIdentifier / AVPlayer 通知 / playbackState
+  # 均为试修输出弹框「未在播放」的无效代码，已删；prev4 为清理前版本，
+  # 本地 node_modules 已打旧补丁时 pod install 会自动收敛到新版。
+  prev4_swift = "@objc(updateNowPlayingMetadata:playing:resolver:rejecter:)\n    public func updateNowPlayingMetadata(metadata: [String: Any], playing: NSNumber?, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {\n        Metadata.update(for: player, with: metadata)\n        player.nowPlayingInfoController.set(keyValues: [NowPlayingInfoProperty.serviceIdentifier(Bundle.main.bundleIdentifier ?? \"lx.music\")])\n        NotificationCenter.default.post(name: Notification.Name(\"LXTrackPlayerAVPlayer\"), object: player.lxAVPlayer)\n        if let playing = playing {\n            player.nowPlayingInfoController.set(keyValue: NowPlayingInfoProperty.playbackRate(playing.boolValue ? 1.0 : 0.0))\n            let session = AVAudioSession.sharedInstance()\n            if session.routeSharingPolicy != .longFormAudio {\n                try? session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: session.categoryOptions)\n            }\n            if #available(iOS 13.0, *) {\n                MPNowPlayingInfoCenter.default().playbackState = playing.boolValue ? .playing : .paused\n            }\n        }\n        resolve(NSNull())\n    }"
+  new_swift = "@objc(updateNowPlayingMetadata:playing:resolver:rejecter:)\n    public func updateNowPlayingMetadata(metadata: [String: Any], playing: NSNumber?, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {\n        Metadata.update(for: player, with: metadata)\n        if let playing = playing {\n            player.nowPlayingInfoController.set(keyValue: NowPlayingInfoProperty.playbackRate(playing.boolValue ? 1.0 : 0.0))\n            let session = AVAudioSession.sharedInstance()\n            if session.routeSharingPolicy != .longFormAudio {\n                try? session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: session.categoryOptions)\n            }\n        }\n        resolve(NSNull())\n    }"
   if swift.include?(new_swift)
     Pod::UI.puts 'TrackPlayer nowplaying swift already patched'.yellow
+  elsif swift.include?(prev4_swift)
+    File.binwrite(swift_path, swift.sub(prev4_swift, new_swift))
+    Pod::UI.puts "Patched TrackPlayer nowplaying swift (cleanup): #{swift_path}"
   elsif swift.include?(prev3_swift)
     File.binwrite(swift_path, swift.sub(prev3_swift, new_swift))
-    Pod::UI.puts "Patched TrackPlayer nowplaying swift (serviceIdentifier): #{swift_path}"
+    Pod::UI.puts "Patched TrackPlayer nowplaying swift (cleanup): #{swift_path}"
   elsif swift.include?(prev2_swift)
     File.binwrite(swift_path, swift.sub(prev2_swift, new_swift))
-    Pod::UI.puts "Patched TrackPlayer nowplaying swift (player bind): #{swift_path}"
+    Pod::UI.puts "Patched TrackPlayer nowplaying swift (cleanup): #{swift_path}"
   elsif swift.include?(prev_swift)
     File.binwrite(swift_path, swift.sub(prev_swift, new_swift))
     Pod::UI.puts "Patched TrackPlayer nowplaying swift (longForm): #{swift_path}"
@@ -387,10 +317,8 @@ target 'LxMusicMobile' do
     # 播放器 seek 精度修复 + 暴露当前播放项（iOS 后台/锁屏必需）
     lx_patch_swift_audio_seek(installer)
     lx_patch_swift_audio_player_access(installer)
-    lx_patch_swift_audio_external_playback(installer)
     lx_patch_trackplayer_queue_index(installer)
   lx_patch_trackplayer_nowplaying(installer)
-    lx_patch_swift_audio_nowplaying_state(installer)
     lx_patch_rnn_overlay_scene(installer)
 
     # 统一各 Pod 的最低 iOS 版本，避免部署目标不一致导致编译失败
