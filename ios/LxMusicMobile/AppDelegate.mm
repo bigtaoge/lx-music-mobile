@@ -1977,8 +1977,29 @@ RCT_EXPORT_MODULE()
   return picker;
 }
 
+static NSString *LXDiagReport = nil;
+static NSString *LXBuildDiagReport(void) {
+  NSMutableString *s = [NSMutableString stringWithString:@"LX DIAG\n"];
+  MPNowPlayingInfoCenter *center = [MPNowPlayingInfoCenter defaultCenter];
+  NSDictionary *info = center.nowPlayingInfo;
+  [s appendFormat:@"infoNil=%d keys=%lu\n", info==nil, (unsigned long)info.count];
+  for (NSString *k in [info.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+    id v = info[k];
+    if ([v isKindOfClass:[MPMediaItemArtwork class]]) v = @"<artwork>";
+    [s appendFormat:@"%@=%@\n", k, v];
+  }
+  [s appendFormat:@"playbackState=%ld\n", (long)center.playbackState];
+  AVAudioSession *a = [AVAudioSession sharedInstance];
+  [s appendFormat:@"category=%@ mode=%@ policy=%ld options=%lu\n", a.category, a.mode, (long)a.routeSharingPolicy, (unsigned long)a.categoryOptions];
+  [s appendFormat:@"otherAudio=%d secondary=%d route=%@\n", a.isOtherAudioPlaying, a.secondaryAudioShouldBeSilencedHint, a.currentRoute.outputs.firstObject.portType];
+  MPRemoteCommandCenter *c = [MPRemoteCommandCenter sharedCommandCenter];
+  [s appendFormat:@"cmd play=%d pause=%d toggle=%d next=%d prev=%d seek=%d\n", c.playCommand.enabled, c.pauseCommand.enabled, c.togglePlayPauseCommand.enabled, c.nextTrackCommand.enabled, c.previousTrackCommand.enabled, c.changePlaybackPositionCommand.enabled];
+  [s appendFormat:@"ios=%@\n", UIDevice.currentDevice.systemVersion];
+  return s;
+}
 - (void)routePickerViewWillBeginPresentingRoutes:(AVRoutePickerView *)routePickerView
 {
+  LXDiagReport = LXBuildDiagReport();
   // 弹框呈现前最后一刻重申：策略 + Now Playing 播放状态。
   // 真正写 nowPlayingInfo 的是 TrackPlayer 的 controller，它不设 playbackState，
   // 系统因此把弹框顶部判成「未在播放」。按现有 info 的速率补状态，不改内容。
@@ -2004,6 +2025,18 @@ RCT_EXPORT_MODULE()
   }
 }
 
+- (void)routePickerViewDidEndPresentingRoutes:(AVRoutePickerView *)routePickerView
+{
+  if (!LXDiagReport) return;
+  [UIPasteboard generalPasteboard].string = LXDiagReport;
+  UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"诊断（已复制）" message:LXDiagReport preferredStyle:UIAlertControllerStyleAlert];
+  [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+  UIViewController *vc = UIApplication.sharedApplication.keyWindow.rootViewController;
+  while (vc.presentedViewController) vc = vc.presentedViewController;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    [vc presentViewController:alert animated:YES completion:nil];
+  });
+}
 RCT_CUSTOM_VIEW_PROPERTY(tintColor, UIColor, AVRoutePickerView)
 {
   view.tintColor = json ? [RCTConvert UIColor:json] : nil;
