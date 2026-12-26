@@ -103,23 +103,14 @@ jobs:
           name: ios-ipa-lx-music-v${{ env.PACKAGE_VERSION }}-unsigned
           path: build/lx-music-v${{ env.PACKAGE_VERSION }}-ios-unsigned.ipa
 
-      - name: Publish unsigned IPA to rolling "latest" release
-        if: github.ref == 'refs/heads/master'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          IPA_NAME="lx-music-v${PACKAGE_VERSION}-ios-unsigned.ipa"
-          NOTES="Automated unsigned IPA build from master @ ${{ github.sha }}. Built on ${{ github.run_id }} — do not use as a stable release."
-          gh release upload latest "build/${IPA_NAME}" --clobber \
-            || gh release create latest "build/${IPA_NAME}" --title "Latest Unsigned Build" --prerelease --notes "$NOTES" || true
-
-      - name: Release unsigned IPA
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          IPA_NAME="lx-music-v${PACKAGE_VERSION}-ios-unsigned.ipa"
-          gh release create "v${PACKAGE_VERSION}" "build/${IPA_NAME}" \
-            --title "v${PACKAGE_VERSION}" --prerelease=false || true
+      - name: Publish unsigned IPA to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ios-build-${{ github.run_number }}
+          name: iOS Build ${{ github.run_number }}
+          prerelease: true
+          body: |
+            未签名 IPA，需自签安装。
+            Version: v${{ env.PACKAGE_VERSION }} (build ${{ github.run_number }})
+            Commit: ${{ github.sha }}
+          files: build/lx-music-v${{ env.PACKAGE_VERSION }}-ios-unsigned.ipa
