@@ -1300,17 +1300,49 @@ RCT_REMAP_METHOD(sha1, sha1:(NSString *)input resolver:(RCTPromiseResolveBlock)r
 }
 
 @end
+// UIScene 生命周期适配（iOS 27 SDK 构建强制要求）：
+// 窗口由 SceneDelegate 创建，再交给 RNN 启动；业务模块不变。
+@interface LXSceneDelegate : UIResponder <UIWindowSceneDelegate>
+@property (nonatomic, strong) UIWindow *window;
+@end
+
+@interface AppDelegate (LXSceneBootstrap)
+- (void)lx_bootstrapWithWindow:(UIWindow *)window;
+@end
+
+static NSDictionary *LXStoredLaunchOptions = nil;
+static BOOL LXBootstrapped = NO;
+
 @implementation AppDelegate
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions
 {
   LXEnsureLongFormAudioSession();
   LXRegisterTrackPlayerLifecycleObserver();
-  RCTBridge *bridge = [[RCTBridge alloc] initWithDelegate:self launchOptions:launchOptions];
-  [ReactNativeNavigation bootstrapWithBridge:bridge];
+  LXStoredLaunchOptions = launchOptions;
   self.initialProps = @{};
-
+  // 窗口与 RNN 启动移到 SceneDelegate 的 willConnectTo，
+  // 否则 iOS 27 SDK 构建的包启动即被系统杀掉（NoSceneLifecycleAdoption）。
   return YES;
+}
+
+- (void)lx_bootstrapWithWindow:(UIWindow *)window
+{
+  if (LXBootstrapped) return;
+  LXBootstrapped = YES;
+  self.window = window;
+  RCTBridge *bridge = [[RCTBridge alloc] initWithDelegate:self launchOptions:LXStoredLaunchOptions];
+  [ReactNativeNavigation bootstrapWithBridge:bridge];
+}
+
+- (UISceneConfiguration *)application:(UIApplication *)application
+    configurationForConnectingSceneSession:(UISceneSession *)connectingSceneSession
+                                   options:(UISceneConnectionOptions *)options
+{
+  UISceneConfiguration *config = [[UISceneConfiguration alloc] initWithName:@"Default Configuration"
+                                                                sessionRole:connectingSceneSession.role];
+  config.delegateClass = [LXSceneDelegate class];
+  return config;
 }
 
 - (NSArray<id<RCTBridgeModule>> *)extraModulesForBridge:(RCTBridge *)bridge {
@@ -1329,6 +1361,22 @@ RCT_REMAP_METHOD(sha1, sha1:(NSString *)input resolver:(RCTPromiseResolveBlock)r
 #else
   return [[NSBundle mainBundle] URLForResource:@"main" withExtension:@"jsbundle"];
 #endif
+}
+
+@end
+
+@implementation LXSceneDelegate
+
+- (void)scene:(UIScene *)scene
+    willConnectToSession:(UISceneSession *)session
+                 options:(UISceneConnectionOptions *)connectionOptions
+{
+  if (![scene isKindOfClass:[UIWindowScene class]]) return;
+  UIWindow *window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+  self.window = window;
+  AppDelegate *appDelegate = (AppDelegate *)UIApplication.sharedApplication.delegate;
+  [appDelegate lx_bootstrapWithWindow:window];
+  [window makeKeyAndVisible];
 }
 
 @end
