@@ -2006,6 +2006,41 @@ RCT_EXPORT_METHOD(openDocument:(NSDictionary *)options
 // JS 侧：src/components/common/RoutePicker.tsx，requireNativeComponent('LXRoutePicker')
 // 点按弹出系统选择框：扬声器 / 耳机 / AirPlay。不动播放链路。
 // ============================================================================
+// TrackPlayer 每次更新元数据时把底层 AVPlayer 发过来（Podfile 补丁），
+// 保存弱引用，弹框呈现前绑给 AVRoutePickerView.player，
+// 让系统知道这个输出框对应哪路播放，否则顶部显示「未在播放」。
+static __weak AVPlayer *LXBoundAVPlayer = nil;
+static BOOL LXPickerPlayerBound = NO;
+static void LXRegisterAVPlayerObserver(void) {
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    [[NSNotificationCenter defaultCenter] addObserverForName:@"LXTrackPlayerAVPlayer"
+                                                      object:nil
+                                                       queue:[NSOperationQueue mainQueue]
+                                                  usingBlock:^(NSNotification *note) {
+      if ([note.object isKindOfClass:[AVPlayer class]]) {
+        LXBoundAVPlayer = (AVPlayer *)note.object;
+      }
+    }];
+  });
+}
+static void LXBindPickerPlayer(AVRoutePickerView *picker) {
+  LXPickerPlayerBound = NO;
+  AVPlayer *player = LXBoundAVPlayer;
+  if (player == nil || picker == nil) return;
+  player.allowsExternalPlayback = YES;
+  // player 属性的可用版本未确认（部署目标 iOS 16），用 KVC 安全绑定，
+  // 不支持的系统上静默跳过、不崩。
+  if ([picker respondsToSelector:NSSelectorFromString(@"setPlayer:")]) {
+    @try {
+      [picker setValue:player forKey:@"player"];
+      LXPickerPlayerBound = YES;
+    } @catch (__unused NSException *exception) {
+      LXPickerPlayerBound = NO;
+    }
+  }
+}
+
 @interface LXRoutePickerManager : RCTViewManager <AVRoutePickerViewDelegate>
 @end
 
@@ -2018,10 +2053,12 @@ RCT_EXPORT_MODULE()
   // 长音频路由策略：让系统把本 app 认定为正在播放的 Now Playing 来源，
   // 否则输出选择弹框顶部显示「未在播放」。只设策略，不动播放链路。
   LXEnsureLongFormAudioSession();
+  LXRegisterAVPlayerObserver();
   AVRoutePickerView *picker = [[AVRoutePickerView alloc] init];
   picker.delegate = self;
   picker.prioritizesVideoDevices = NO;
   picker.backgroundColor = [UIColor clearColor];
+  LXBindPickerPlayer(picker);
   return picker;
 }
 
@@ -2042,11 +2079,16 @@ static NSString *LXBuildDiagReport(void) {
   [s appendFormat:@"otherAudio=%d secondary=%d route=%@\n", a.isOtherAudioPlaying, a.secondaryAudioShouldBeSilencedHint, a.currentRoute.outputs.firstObject.portType];
   MPRemoteCommandCenter *c = [MPRemoteCommandCenter sharedCommandCenter];
   [s appendFormat:@"cmd play=%d pause=%d toggle=%d next=%d prev=%d seek=%d\n", c.playCommand.enabled, c.pauseCommand.enabled, c.togglePlayPauseCommand.enabled, c.nextTrackCommand.enabled, c.previousTrackCommand.enabled, c.changePlaybackPositionCommand.enabled];
+  [s appendFormat:@"playerBound=%d playerRate=%g allowsExternal=%d\n", LXPickerPlayerBound, LXBoundAVPlayer.rate, LXBoundAVPlayer.allowsExternalPlayback];
   [s appendFormat:@"ios=%@\n", UIDevice.currentDevice.systemVersion];
   return s;
 }
 - (void)routePickerViewWillBeginPresentingRoutes:(AVRoutePickerView *)routePickerView
 {
+  // 呈现前先绑播放器（此时元数据通知早已把 AVPlayer 发过来），
+  // 再抓诊断，报告里的 playerBound 才反映本次绑定结果。
+  LXRegisterAVPlayerObserver();
+  LXBindPickerPlayer(routePickerView);
   LXDiagReport = LXBuildDiagReport();
   // 弹框呈现前最后一刻重申：策略 + Now Playing 播放状态。
   // 真正写 nowPlayingInfo 的是 TrackPlayer 的 controller，它不设 playbackState，
