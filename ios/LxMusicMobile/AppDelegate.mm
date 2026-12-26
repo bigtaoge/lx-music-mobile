@@ -2028,10 +2028,6 @@ static AVMutableMetadataItem *LXMakeExternalMetaItem(NSString *identifier, id va
 }
 static void LXApplyExternalMetadata(AVPlayer *player) {
   if (player == nil) return;
-  player.allowsExternalPlayback = YES;
-  if ([player respondsToSelector:@selector(setUsesExternalPlaybackWhileExternalScreenIsActive:)]) {
-    player.usesExternalPlaybackWhileExternalScreenIsActive = YES;
-  }
   AVPlayerItem *playerItem = player.currentItem;
   if (playerItem == nil) return;
   NSDictionary *info = [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo;
@@ -2061,49 +2057,6 @@ static void LXApplyExternalMetadata(AVPlayer *player) {
   LXExternalMetaItem = playerItem;
   LXExternalMetaTitle = [title copy];
 }
-// MPNowPlayingSession（iOS 16+）：把播放器注册成系统正在播放会话，
-// 自动发布由系统观察 AVPlayer 状态完成，静态元数据放 AVPlayerItem.nowPlayingInfo。
-// 路由弹框头部与 AirPlay 接收端读的是这个会话，手动发 MPNowPlayingInfoCenter 不够。
-// 注意：自动发布开启后官方要求不再用 nowPlayingInfoCenter，
-// 与 SwiftAudioEx 手动发布可能冲突（锁屏歌词行可能停滞），真机验证；手动发布先不停。
-static MPNowPlayingSession *LXNowPlayingSession = nil;
-static __weak AVPlayer *LXSessionPlayer = nil;
-static __weak AVPlayerItem *LXSessionMetaItem = nil;
-static NSString *LXSessionMetaTitle = nil;
-static void LXApplyNowPlayingSession(AVPlayer *player) {
-  if (player == nil) return;
-  if (@available(iOS 16.0, *)) {
-    if (LXNowPlayingSession == nil || LXSessionPlayer != player) {
-      LXNowPlayingSession = [[MPNowPlayingSession alloc] initWithPlayers:@[player]];
-      LXNowPlayingSession.automaticallyPublishesNowPlayingInfo = YES;
-      LXSessionPlayer = player;
-      LXSessionMetaItem = nil;
-      LXSessionMetaTitle = nil;
-    }
-    AVPlayerItem *playerItem = player.currentItem;
-    if (playerItem == nil) return;
-    NSDictionary *info = [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo;
-    NSString *title = [info[MPMediaItemPropertyTitle] isKindOfClass:[NSString class]] ? info[MPMediaItemPropertyTitle] : nil;
-    if (title.length == 0) return;
-    if (LXSessionMetaItem == playerItem && [LXSessionMetaTitle isEqualToString:title] &&
-        playerItem.nowPlayingInfo.count > 0) {
-      return;
-    }
-    NSMutableDictionary *itemInfo = [NSMutableDictionary dictionary];
-    itemInfo[MPMediaItemPropertyTitle] = title;
-    NSString *artist = [info[MPMediaItemPropertyArtist] isKindOfClass:[NSString class]] ? info[MPMediaItemPropertyArtist] : nil;
-    if (artist.length > 0) itemInfo[MPMediaItemPropertyArtist] = artist;
-    MPMediaItemArtwork *artwork = [info[MPMediaItemPropertyArtwork] isKindOfClass:[MPMediaItemArtwork class]]
-      ? info[MPMediaItemPropertyArtwork] : nil;
-    if (artwork != nil) itemInfo[MPMediaItemPropertyArtwork] = artwork;
-    NSNumber *duration = [info[MPMediaItemPropertyPlaybackDuration] isKindOfClass:[NSNumber class]]
-      ? info[MPMediaItemPropertyPlaybackDuration] : nil;
-    if (duration != nil) itemInfo[MPMediaItemPropertyPlaybackDuration] = duration;
-    playerItem.nowPlayingInfo = itemInfo;
-    LXSessionMetaItem = playerItem;
-    LXSessionMetaTitle = [title copy];
-  }
-}
 static void LXRegisterAVPlayerObserver(void) {
   static dispatch_once_t onceToken;
   dispatch_once(&onceToken, ^{
@@ -2114,7 +2067,6 @@ static void LXRegisterAVPlayerObserver(void) {
       if ([note.object isKindOfClass:[AVPlayer class]]) {
         LXBoundAVPlayer = (AVPlayer *)note.object;
         LXApplyExternalMetadata(LXBoundAVPlayer);
-        LXApplyNowPlayingSession(LXBoundAVPlayer);
       }
     }];
   });
@@ -2122,7 +2074,6 @@ static void LXRegisterAVPlayerObserver(void) {
 static void LXBindPickerPlayer(AVRoutePickerView *picker) {
   AVPlayer *player = LXBoundAVPlayer;
   if (player == nil || picker == nil) return;
-  player.allowsExternalPlayback = YES;
   // player 属性的可用版本未确认（部署目标 iOS 16），用 KVC 安全绑定，
   // 不支持的系统上静默跳过、不崩。
   if ([picker respondsToSelector:NSSelectorFromString(@"setPlayer:")]) {
@@ -2160,7 +2111,6 @@ RCT_EXPORT_MODULE()
   LXRegisterAVPlayerObserver();
   LXBindPickerPlayer(routePickerView);
   LXApplyExternalMetadata(LXBoundAVPlayer);
-  LXApplyNowPlayingSession(LXBoundAVPlayer);
   // 弹框呈现前最后一刻重申：策略 + Now Playing 播放状态。
   // 真正写 nowPlayingInfo 的是 TrackPlayer 的 controller，它不设 playbackState，
   // 系统因此把弹框顶部判成「未在播放」。按现有 info 的速率补状态，不改内容。

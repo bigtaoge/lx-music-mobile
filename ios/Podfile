@@ -133,11 +133,11 @@ def lx_patch_swift_audio_player_access(installer)
 end
 
 def lx_patch_swift_audio_external_playback(installer)
-  # SwiftAudioEx 默认关掉外部播放（AVPlayerWrapper init 里
-  # allowsExternalPlayback = false，注释说不用视频播放），系统因此不把
-  # 本 app 的播放认作可路由的 Now Playing 来源，输出弹框顶部显示
-  # 「未在播放」。打开它，并给 wrapper 协议补 avPlayer 要求，
-  # 让 QueuedAudioPlayer.lxAVPlayer 能拿到同一个 AVPlayer 实例。
+  # 给 wrapper 协议补 avPlayer 要求，让 QueuedAudioPlayer.lxAVPlayer
+  # 能拿到同一个 AVPlayer 实例绑给输出弹框。
+  # allowsExternalPlayback 保持 SwiftAudioEx 默认 false：曾打开试修弹框
+  # 「未在播放」无效，反而打开 App 就在灵动岛主动提醒隔空播放，故回退。
+  # 音频路由走 AVAudioSession，输出选择切换不受影响。
   protocol_path = Dir.glob(File.join(installer.sandbox.root.to_s, '**', 'AVPlayerWrapperProtocol.swift'))
     .find { |file| file.include?('SwiftAudioEx') || file.include?('SwiftAudio') }
   unless protocol_path
@@ -159,11 +159,11 @@ def lx_patch_swift_audio_external_playback(installer)
     raise 'LX patch failed: SwiftAudio external playback patch, AVPlayerWrapper.swift not found'
   end
   wrapper_source = File.binread(wrapper_path)
-  if wrapper_source.include?('self.avPlayer.allowsExternalPlayback = true;')
-    # 已打开，幂等跳过
-  elsif wrapper_source.include?('self.avPlayer.allowsExternalPlayback = false;')
-    File.binwrite(wrapper_path, wrapper_source.sub('self.avPlayer.allowsExternalPlayback = false;', 'self.avPlayer.allowsExternalPlayback = true;'))
-    Pod::UI.puts "Patched SwiftAudio allowsExternalPlayback: #{wrapper_path}".green
+  if wrapper_source.include?('self.avPlayer.allowsExternalPlayback = false;')
+    # 已是默认关闭，幂等跳过
+  elsif wrapper_source.include?('self.avPlayer.allowsExternalPlayback = true;')
+    File.binwrite(wrapper_path, wrapper_source.sub('self.avPlayer.allowsExternalPlayback = true;', 'self.avPlayer.allowsExternalPlayback = false;'))
+    Pod::UI.puts "Reverted SwiftAudio allowsExternalPlayback: #{wrapper_path}".green
   else
     raise "LX patch failed: SwiftAudio external playback patch, allowsExternalPlayback anchor not found in #{wrapper_path}"
   end
@@ -312,6 +312,43 @@ def lx_patch_trackplayer_nowplaying(installer)
 end
 
 
+def lx_patch_rnn_overlay_scene(installer)
+  # RNN 7.39.2 的 showOverlay 创建无 scene 的 UIWindow，Scene 生命周期下
+  # overlay 永远不显示（上游 issue #8345）：首次打开的许可协议弹窗就是
+  # showOverlay，所以删 App 重装只弹原生 Alert 的防骗提示、协议不弹。
+  # 显示前把 overlay 窗口挂到当前前台 UIWindowScene。
+  manager_path = Dir.glob(File.join(installer.sandbox.root.to_s, '**', 'RNNOverlayManager.m'))
+    .find { |file| file.include?('ReactNativeNavigation') }
+  unless manager_path
+    raise 'LX patch failed: RNN overlay scene patch, RNNOverlayManager.m not found'
+  end
+  source = File.binread(manager_path)
+  return if source.include?('LXOverlaySceneFix')
+  anchor = "    [overlayWindow setWindowLevel:UIWindowLevelNormal];\n    [overlayWindow setHidden:NO];"
+  unless source.include?(anchor)
+    raise "LX patch failed: RNN overlay scene patch, anchor not found in #{manager_path}"
+  end
+  insertion = <<~'OBJC'
+        // LXOverlaySceneFix: Scene 生命周期下无 scene 的窗口不显示，
+        // 显示前挂到当前前台 UIWindowScene（许可协议等 overlay 靠这个）。
+        if (overlayWindow.windowScene == nil) {
+            UIWindowScene *lxScene = nil;
+            for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+                if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+                if (scene.activationState == UISceneActivationStateForegroundActive) {
+                    lxScene = (UIWindowScene *)scene;
+                    break;
+                }
+                if (lxScene == nil) lxScene = (UIWindowScene *)scene;
+            }
+            if (lxScene != nil) overlayWindow.windowScene = lxScene;
+        }
+  OBJC
+  File.binwrite(manager_path, source.sub(anchor, insertion + anchor))
+  Pod::UI.puts "Patched RNN overlay scene: #{manager_path}".green
+end
+
+
 target 'LxMusicMobile' do
   config = use_native_modules!
 
@@ -325,6 +362,7 @@ target 'LxMusicMobile' do
     # An absolute path to your application root.
     :app_path => "#{Pod::Config.instance.installation_root}/.."
   )
+
 
   target 'LxMusicMobileTests' do
     inherit! :complete
@@ -346,6 +384,7 @@ target 'LxMusicMobile' do
     lx_patch_trackplayer_queue_index(installer)
   lx_patch_trackplayer_nowplaying(installer)
     lx_patch_swift_audio_nowplaying_state(installer)
+    lx_patch_rnn_overlay_scene(installer)
 
     # 统一各 Pod 的最低 iOS 版本，避免部署目标不一致导致编译失败
     installer.pods_project.targets.each do |target|
