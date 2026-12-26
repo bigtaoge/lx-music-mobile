@@ -13,6 +13,7 @@
 #import <Security/Security.h>
 #import <AVFoundation/AVFoundation.h>
 #import <AVKit/AVKit.h>
+#import <CoreMedia/CoreMedia.h>
 #import <React/RCTViewManager.h>
 #import <React/RCTConvert.h>
 #import <Accelerate/Accelerate.h>
@@ -2011,6 +2012,58 @@ RCT_EXPORT_METHOD(openDocument:(NSDictionary *)options
 // 让系统知道这个输出框对应哪路播放，否则顶部显示「未在播放」。
 static __weak AVPlayer *LXBoundAVPlayer = nil;
 static BOOL LXPickerPlayerBound = NO;
+// AirPlay 接收端与路由弹框头部读的是 AVPlayerItem.externalMetadata，
+// 不是 MPNowPlayingInfo（传 Mac 只显示通用图标、无歌名封面即此因）。
+// 把当前 Now Playing 的标题/歌手/封面同步进 externalMetadata。
+// artist 字段实际是滚动歌词行、每行都变，故按「播放项+标题」去重，
+// 同一首歌只写一次，避免反复 JPEG 编码封面。
+static __weak AVPlayerItem *LXExternalMetaItem = nil;
+static NSString *LXExternalMetaTitle = nil;
+static AVMutableMetadataItem *LXMakeExternalMetaItem(NSString *identifier, id value, NSString *dataType) {
+  AVMutableMetadataItem *item = [[AVMutableMetadataItem alloc] init];
+  item.identifier = identifier;
+  item.value = value;
+  item.extendedLanguageTag = @"und";
+  if (dataType.length > 0) item.dataType = dataType;
+  return item;
+}
+static void LXApplyExternalMetadata(AVPlayer *player) {
+  if (player == nil) return;
+  player.allowsExternalPlayback = YES;
+  if ([player respondsToSelector:@selector(setUsesExternalPlaybackWhileExternalScreenIsActive:)]) {
+    player.usesExternalPlaybackWhileExternalScreenIsActive = YES;
+  }
+  AVPlayerItem *playerItem = player.currentItem;
+  if (playerItem == nil) return;
+  NSDictionary *info = [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo;
+  NSString *title = [info[MPMediaItemPropertyTitle] isKindOfClass:[NSString class]] ? info[MPMediaItemPropertyTitle] : nil;
+  if (title.length == 0) return;
+  if (LXExternalMetaItem == playerItem && [LXExternalMetaTitle isEqualToString:title] &&
+      playerItem.externalMetadata.count > 0) {
+    return;
+  }
+  NSString *artist = [info[MPMediaItemPropertyArtist] isKindOfClass:[NSString class]] ? info[MPMediaItemPropertyArtist] : nil;
+  NSMutableArray<AVMetadataItem *> *items = [NSMutableArray array];
+  [items addObject:LXMakeExternalMetaItem(AVMetadataCommonIdentifierTitle, title, nil)];
+  if (artist.length > 0) {
+    [items addObject:LXMakeExternalMetaItem(AVMetadataCommonIdentifierArtist, artist, nil)];
+  }
+  MPMediaItemArtwork *artwork = [info[MPMediaItemPropertyArtwork] isKindOfClass:[MPMediaItemArtwork class]]
+    ? info[MPMediaItemPropertyArtwork] : nil;
+  if (artwork != nil) {
+    CGSize size = artwork.boundsSize;
+    if (size.width < 1 || size.height < 1) size = CGSizeMake(512, 512);
+    UIImage *image = [artwork imageWithSize:size];
+    NSData *jpeg = image != nil ? UIImageJPEGRepresentation(image, 0.85) : nil;
+    if (jpeg.length > 0) {
+      [items addObject:LXMakeExternalMetaItem(AVMetadataCommonIdentifierArtwork, jpeg,
+                                              (NSString *)kCMMetadataBaseDataType_JPEG)];
+    }
+  }
+  playerItem.externalMetadata = items;
+  LXExternalMetaItem = playerItem;
+  LXExternalMetaTitle = [title copy];
+}
 static void LXRegisterAVPlayerObserver(void) {
   static dispatch_once_t onceToken;
   dispatch_once(&onceToken, ^{
@@ -2020,6 +2073,7 @@ static void LXRegisterAVPlayerObserver(void) {
                                                   usingBlock:^(NSNotification *note) {
       if ([note.object isKindOfClass:[AVPlayer class]]) {
         LXBoundAVPlayer = (AVPlayer *)note.object;
+        LXApplyExternalMetadata(LXBoundAVPlayer);
       }
     }];
   });
@@ -2080,6 +2134,7 @@ static NSString *LXBuildDiagReport(void) {
   MPRemoteCommandCenter *c = [MPRemoteCommandCenter sharedCommandCenter];
   [s appendFormat:@"cmd play=%d pause=%d toggle=%d next=%d prev=%d seek=%d\n", c.playCommand.enabled, c.pauseCommand.enabled, c.togglePlayPauseCommand.enabled, c.nextTrackCommand.enabled, c.previousTrackCommand.enabled, c.changePlaybackPositionCommand.enabled];
   [s appendFormat:@"playerBound=%d playerRate=%g allowsExternal=%d\n", LXPickerPlayerBound, LXBoundAVPlayer.rate, LXBoundAVPlayer.allowsExternalPlayback];
+  [s appendFormat:@"externalMeta=%lu\n", (unsigned long)LXBoundAVPlayer.currentItem.externalMetadata.count];
   [s appendFormat:@"ios=%@\n", UIDevice.currentDevice.systemVersion];
   return s;
 }
@@ -2089,6 +2144,7 @@ static NSString *LXBuildDiagReport(void) {
   // 再抓诊断，报告里的 playerBound 才反映本次绑定结果。
   LXRegisterAVPlayerObserver();
   LXBindPickerPlayer(routePickerView);
+  LXApplyExternalMetadata(LXBoundAVPlayer);
   LXDiagReport = LXBuildDiagReport();
   // 弹框呈现前最后一刻重申：策略 + Now Playing 播放状态。
   // 真正写 nowPlayingInfo 的是 TrackPlayer 的 controller，它不设 playbackState，
