@@ -2011,7 +2011,6 @@ RCT_EXPORT_METHOD(openDocument:(NSDictionary *)options
 // 保存弱引用，弹框呈现前绑给 AVRoutePickerView.player，
 // 让系统知道这个输出框对应哪路播放，否则顶部显示「未在播放」。
 static __weak AVPlayer *LXBoundAVPlayer = nil;
-static BOOL LXPickerPlayerBound = NO;
 // AirPlay 接收端与路由弹框头部读的是 AVPlayerItem.externalMetadata，
 // 不是 MPNowPlayingInfo（传 Mac 只显示通用图标、无歌名封面即此因）。
 // 把当前 Now Playing 的标题/歌手/封面同步进 externalMetadata。
@@ -2121,7 +2120,6 @@ static void LXRegisterAVPlayerObserver(void) {
   });
 }
 static void LXBindPickerPlayer(AVRoutePickerView *picker) {
-  LXPickerPlayerBound = NO;
   AVPlayer *player = LXBoundAVPlayer;
   if (player == nil || picker == nil) return;
   player.allowsExternalPlayback = YES;
@@ -2130,9 +2128,7 @@ static void LXBindPickerPlayer(AVRoutePickerView *picker) {
   if ([picker respondsToSelector:NSSelectorFromString(@"setPlayer:")]) {
     @try {
       [picker setValue:player forKey:@"player"];
-      LXPickerPlayerBound = YES;
     } @catch (__unused NSException *exception) {
-      LXPickerPlayerBound = NO;
     }
   }
 }
@@ -2158,40 +2154,13 @@ RCT_EXPORT_MODULE()
   return picker;
 }
 
-static NSString *LXDiagReport = nil;
-static NSString *LXBuildDiagReport(void) {
-  NSMutableString *s = [NSMutableString stringWithString:@"LX DIAG\n"];
-  MPNowPlayingInfoCenter *center = [MPNowPlayingInfoCenter defaultCenter];
-  NSDictionary *info = center.nowPlayingInfo;
-  [s appendFormat:@"infoNil=%d keys=%lu\n", info==nil, (unsigned long)info.count];
-  for (NSString *k in [info.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
-    id v = info[k];
-    if ([v isKindOfClass:[MPMediaItemArtwork class]]) v = @"<artwork>";
-    [s appendFormat:@"%@=%@\n", k, v];
-  }
-  [s appendFormat:@"playbackState=%ld\n", (long)center.playbackState];
-  AVAudioSession *a = [AVAudioSession sharedInstance];
-  [s appendFormat:@"category=%@ mode=%@ policy=%ld options=%lu\n", a.category, a.mode, (long)a.routeSharingPolicy, (unsigned long)a.categoryOptions];
-  [s appendFormat:@"otherAudio=%d secondary=%d route=%@\n", a.isOtherAudioPlaying, a.secondaryAudioShouldBeSilencedHint, a.currentRoute.outputs.firstObject.portType];
-  MPRemoteCommandCenter *c = [MPRemoteCommandCenter sharedCommandCenter];
-  [s appendFormat:@"cmd play=%d pause=%d toggle=%d next=%d prev=%d seek=%d\n", c.playCommand.enabled, c.pauseCommand.enabled, c.togglePlayPauseCommand.enabled, c.nextTrackCommand.enabled, c.previousTrackCommand.enabled, c.changePlaybackPositionCommand.enabled];
-  [s appendFormat:@"playerBound=%d playerRate=%g allowsExternal=%d\n", LXPickerPlayerBound, LXBoundAVPlayer.rate, LXBoundAVPlayer.allowsExternalPlayback];
-  [s appendFormat:@"externalMeta=%lu\n", (unsigned long)LXBoundAVPlayer.currentItem.externalMetadata.count];
-  NSUInteger itemInfoCount = 0;
-  if (@available(iOS 16.0, *)) itemInfoCount = LXBoundAVPlayer.currentItem.nowPlayingInfo.count;
-  [s appendFormat:@"session=%d itemInfo=%lu\n", LXNowPlayingSession != nil, (unsigned long)itemInfoCount];
-  [s appendFormat:@"ios=%@\n", UIDevice.currentDevice.systemVersion];
-  return s;
-}
 - (void)routePickerViewWillBeginPresentingRoutes:(AVRoutePickerView *)routePickerView
 {
-  // 呈现前先绑播放器（此时元数据通知早已把 AVPlayer 发过来），
-  // 再抓诊断，报告里的 playerBound 才反映本次绑定结果。
+  // 呈现前先绑播放器（此时元数据通知早已把 AVPlayer 发过来）。
   LXRegisterAVPlayerObserver();
   LXBindPickerPlayer(routePickerView);
   LXApplyExternalMetadata(LXBoundAVPlayer);
   LXApplyNowPlayingSession(LXBoundAVPlayer);
-  LXDiagReport = LXBuildDiagReport();
   // 弹框呈现前最后一刻重申：策略 + Now Playing 播放状态。
   // 真正写 nowPlayingInfo 的是 TrackPlayer 的 controller，它不设 playbackState，
   // 系统因此把弹框顶部判成「未在播放」。按现有 info 的速率补状态，不改内容。
@@ -2217,18 +2186,6 @@ static NSString *LXBuildDiagReport(void) {
   }
 }
 
-- (void)routePickerViewDidEndPresentingRoutes:(AVRoutePickerView *)routePickerView
-{
-  if (!LXDiagReport) return;
-  [UIPasteboard generalPasteboard].string = LXDiagReport;
-  UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"诊断（已复制）" message:LXDiagReport preferredStyle:UIAlertControllerStyleAlert];
-  [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
-  UIViewController *vc = UIApplication.sharedApplication.keyWindow.rootViewController;
-  while (vc.presentedViewController) vc = vc.presentedViewController;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-    [vc presentViewController:alert animated:YES completion:nil];
-  });
-}
 RCT_CUSTOM_VIEW_PROPERTY(tintColor, UIColor, AVRoutePickerView)
 {
   view.tintColor = json ? [RCTConvert UIColor:json] : nil;
