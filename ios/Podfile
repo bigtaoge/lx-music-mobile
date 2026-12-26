@@ -317,10 +317,16 @@ def lx_patch_rnn_overlay_scene(installer)
   # overlay 永远不显示（上游 issue #8345）：首次打开的许可协议弹窗就是
   # showOverlay，所以删 App 重装只弹原生 Alert 的防骗提示、协议不弹。
   # 显示前把 overlay 窗口挂到当前前台 UIWindowScene。
-  manager_path = Dir.glob(File.join(installer.sandbox.root.to_s, '**', 'RNNOverlayManager.m'))
-    .find { |file| file.include?('ReactNativeNavigation') }
+  # RNN 源码在 node_modules/react-native-navigation/lib/ios/，不在 ios/Pods；
+  # 两处都查，兼容不同安装布局。
+  candidates = [
+    File.expand_path('../node_modules/react-native-navigation/lib/ios/RNNOverlayManager.m', __dir__),
+    *Dir.glob(File.join(installer.sandbox.root.to_s, '**', 'RNNOverlayManager.m')),
+    *Dir.glob(File.expand_path('../node_modules/react-native-navigation/**/RNNOverlayManager.m', __dir__)),
+  ]
+  manager_path = candidates.find { |file| File.exist?(file) }
   unless manager_path
-    raise 'LX patch failed: RNN overlay scene patch, RNNOverlayManager.m not found'
+    raise "LX patch failed: RNN overlay scene patch, RNNOverlayManager.m not found, searched: #{candidates.uniq.join(', ')}"
   end
   source = File.binread(manager_path)
   return if source.include?('LXOverlaySceneFix')
@@ -344,6 +350,7 @@ def lx_patch_rnn_overlay_scene(installer)
             if (lxScene != nil) overlayWindow.windowScene = lxScene;
         }
   OBJC
+  File.chmod(0o644, manager_path) unless File.writable?(manager_path)
   File.binwrite(manager_path, source.sub(anchor, insertion + anchor))
   Pod::UI.puts "Patched RNN overlay scene: #{manager_path}".green
 end
