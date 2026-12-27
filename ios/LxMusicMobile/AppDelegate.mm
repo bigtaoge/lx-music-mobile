@@ -16,7 +16,6 @@
 #import <React/RCTViewManager.h>
 #import <React/RCTConvert.h>
 #import <Accelerate/Accelerate.h>
-#import <MediaPlayer/MediaPlayer.h>
 #import <JavaScriptCore/JavaScriptCore.h>
 #import <math.h>
 #include <alloca.h>
@@ -501,10 +500,6 @@ static BOOL LXClearDirectoryContents(NSString *directoryPath, NSError **error) {
   return YES;
 }
 
-static NSURLSessionDataTask *LXNowPlayingArtworkTask = nil;
-static NSMutableDictionary *LXNowPlayingInfoCache = nil;
-static NSString *LXNowPlayingArtworkPath = nil;
-static NSUInteger LXNowPlayingArtworkRequestId = 0;
 // 长音频路由策略：启动、picker 创建、弹框呈现前各确保一次。
 static void LXEnsureLongFormAudioSession(void) {
   AVAudioSession *session = [AVAudioSession sharedInstance];
@@ -514,294 +509,6 @@ static void LXEnsureLongFormAudioSession(void) {
            routeSharingPolicy:AVAudioSessionRouteSharingPolicyLongFormAudio
                  options:session.categoryOptions
                    error:nil];
-  }
-}
-static MPNowPlayingPlaybackState LXNowPlayingState = MPNowPlayingPlaybackStateStopped;
-static BOOL LXIsReceivingRemoteControlEvents = NO;
-static NSString * const LXTrackPlayerLifecycleNotificationName = @"LXTrackPlayerLifecycle";
-static id LXTrackPlayerLifecycleObserver = nil;
-static id LXNowPlayingApplicationObserver = nil;
-static NSString * const LXRemoteCommandNotificationName = @"LXRemoteCommand";
-static BOOL LXRemoteCommandHandlersInstalled = NO;
-
-static void LXBeginReceivingRemoteControlEvents(void);
-static void LXEndReceivingRemoteControlEvents(void);
-
-static void LXPostRemoteCommandNotification(NSString *command, NSDictionary *extra) {
-  NSMutableDictionary *userInfo = [NSMutableDictionary dictionaryWithDictionary:extra ?: @{}];
-  if (command.length) userInfo[@"command"] = command;
-  [[NSNotificationCenter defaultCenter] postNotificationName:LXRemoteCommandNotificationName object:nil userInfo:userInfo];
-}
-
-static MPRemoteCommandHandlerStatus LXHandleRemoteCommandEvent(NSString *command) {
-  LXPostRemoteCommandNotification(command, nil);
-  return MPRemoteCommandHandlerStatusSuccess;
-}
-
-static MPRemoteCommandHandlerStatus LXHandleRemoteChangePlaybackPositionEvent(MPChangePlaybackPositionCommandEvent *event) {
-  LXPostRemoteCommandNotification(@"seek", @{
-    @"position": @(event.positionTime),
-  });
-  return MPRemoteCommandHandlerStatusSuccess;
-}
-
-static NSMutableDictionary *LXNowPlayingMutableInfo(void) {
-  if (LXNowPlayingInfoCache == nil) LXNowPlayingInfoCache = [NSMutableDictionary dictionary];
-  return LXNowPlayingInfoCache;
-}
-
-static void LXInstallRemoteCommandHandlers(void) {
-  if (LXRemoteCommandHandlersInstalled) return;
-
-  MPRemoteCommandCenter *commandCenter = [MPRemoteCommandCenter sharedCommandCenter];
-  [commandCenter.playCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent * _Nonnull event) {
-    return LXHandleRemoteCommandEvent(@"play");
-  }];
-  [commandCenter.pauseCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent * _Nonnull event) {
-    return LXHandleRemoteCommandEvent(@"pause");
-  }];
-  [commandCenter.togglePlayPauseCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent * _Nonnull event) {
-    return LXHandleRemoteCommandEvent(@"toggle");
-  }];
-  [commandCenter.nextTrackCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent * _Nonnull event) {
-    return LXHandleRemoteCommandEvent(@"next");
-  }];
-  [commandCenter.previousTrackCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent * _Nonnull event) {
-    return LXHandleRemoteCommandEvent(@"previous");
-  }];
-  [commandCenter.changePlaybackPositionCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent * _Nonnull event) {
-    if (![event isKindOfClass:[MPChangePlaybackPositionCommandEvent class]]) return MPRemoteCommandHandlerStatusCommandFailed;
-    return LXHandleRemoteChangePlaybackPositionEvent((MPChangePlaybackPositionCommandEvent *)event);
-  }];
-  LXRemoteCommandHandlersInstalled = YES;
-}
-
-static void LXSyncRemoteCommandAvailability(void) {
-  LXInstallRemoteCommandHandlers();
-
-  MPRemoteCommandCenter *commandCenter = [MPRemoteCommandCenter sharedCommandCenter];
-  BOOL hasInfo = LXNowPlayingInfoCache.count > 0;
-  if (!hasInfo) {
-    commandCenter.playCommand.enabled = NO;
-    commandCenter.pauseCommand.enabled = NO;
-    commandCenter.togglePlayPauseCommand.enabled = NO;
-    commandCenter.nextTrackCommand.enabled = NO;
-    commandCenter.previousTrackCommand.enabled = NO;
-    commandCenter.changePlaybackPositionCommand.enabled = NO;
-    LXEndReceivingRemoteControlEvents();
-    return;
-  }
-
-  BOOL isPlaying = LXNowPlayingState == MPNowPlayingPlaybackStatePlaying;
-  commandCenter.playCommand.enabled = !isPlaying;
-  commandCenter.pauseCommand.enabled = isPlaying;
-  // 控制中心合并的「播放/暂停」按钮对应 togglePlayPauseCommand，必须启用，否则按钮灰置不可点
-  commandCenter.togglePlayPauseCommand.enabled = YES;
-  commandCenter.nextTrackCommand.enabled = YES;
-  commandCenter.previousTrackCommand.enabled = YES;
-  commandCenter.changePlaybackPositionCommand.enabled = YES;
-  LXBeginReceivingRemoteControlEvents();
-}
-
-static void LXApplyNowPlayingInfo(void) {
-  MPNowPlayingInfoCenter *center = [MPNowPlayingInfoCenter defaultCenter];
-  center.nowPlayingInfo = LXNowPlayingInfoCache.count ? [LXNowPlayingInfoCache copy] : nil;
-  if (@available(iOS 13.0, *)) {
-    center.playbackState = LXNowPlayingState;
-  }
-  LXSyncRemoteCommandAvailability();
-}
-
-static void LXBeginReceivingRemoteControlEvents(void) {
-  dispatch_async(dispatch_get_main_queue(), ^{
-    if (LXIsReceivingRemoteControlEvents) return;
-    [UIApplication.sharedApplication beginReceivingRemoteControlEvents];
-    LXIsReceivingRemoteControlEvents = YES;
-  });
-}
-
-static void LXEndReceivingRemoteControlEvents(void) {
-  dispatch_async(dispatch_get_main_queue(), ^{
-    if (!LXIsReceivingRemoteControlEvents) return;
-    [UIApplication.sharedApplication endReceivingRemoteControlEvents];
-    LXIsReceivingRemoteControlEvents = NO;
-  });
-}
-
-static void LXCancelNowPlayingArtworkTask(void) {
-  if (LXNowPlayingArtworkTask != nil) {
-    [LXNowPlayingArtworkTask cancel];
-    LXNowPlayingArtworkTask = nil;
-  }
-}
-
-static void LXApplyNowPlayingArtwork(UIImage *image, NSUInteger requestId) {
-  if (image == nil) return;
-
-  dispatch_async(dispatch_get_main_queue(), ^{
-    if (requestId != LXNowPlayingArtworkRequestId) return;
-    NSMutableDictionary *info = LXNowPlayingMutableInfo();
-    MPMediaItemArtwork *artwork = [[MPMediaItemArtwork alloc] initWithBoundsSize:image.size requestHandler:^UIImage * _Nonnull(CGSize size) {
-      return image;
-    }];
-    info[MPMediaItemPropertyArtwork] = artwork;
-    LXApplyNowPlayingInfo();
-  });
-}
-
-static void LXSetNowPlayingArtwork(NSString *artworkPath) {
-  NSMutableDictionary *info = LXNowPlayingMutableInfo();
-  BOOL hasArtwork = info[MPMediaItemPropertyArtwork] != nil;
-  if (!artworkPath.length && LXNowPlayingArtworkPath == nil && !hasArtwork) return;
-  if (artworkPath.length && [artworkPath isEqualToString:LXNowPlayingArtworkPath] && (hasArtwork || LXNowPlayingArtworkTask != nil)) return;
-
-  LXCancelNowPlayingArtworkTask();
-  LXNowPlayingArtworkRequestId += 1;
-  [info removeObjectForKey:MPMediaItemPropertyArtwork];
-  LXNowPlayingArtworkPath = artworkPath.length ? [artworkPath copy] : nil;
-  LXApplyNowPlayingInfo();
-
-  if (!artworkPath.length) return;
-
-  NSUInteger requestId = LXNowPlayingArtworkRequestId;
-  void (^setArtwork)(UIImage *) = ^(UIImage *image) {
-    LXApplyNowPlayingArtwork(image, requestId);
-  };
-
-  if ([artworkPath hasPrefix:@"http://"] || [artworkPath hasPrefix:@"https://"]) {
-    NSURL *url = [NSURL URLWithString:artworkPath];
-    if (url == nil) return;
-    LXNowPlayingArtworkTask = [[NSURLSession sharedSession] dataTaskWithURL:url completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error) {
-      if (error != nil || data.length == 0) return;
-      UIImage *image = [UIImage imageWithData:data];
-      setArtwork(image);
-    }];
-    [LXNowPlayingArtworkTask resume];
-    return;
-  }
-
-  UIImage *image = [UIImage imageWithContentsOfFile:artworkPath];
-  setArtwork(image);
-}
-
-static NSNumber *LXDefaultNowPlayingRate(void) {
-  switch (LXNowPlayingState) {
-    case MPNowPlayingPlaybackStatePlaying:
-      return @1;
-    case MPNowPlayingPlaybackStatePaused:
-    case MPNowPlayingPlaybackStateStopped:
-    default:
-      return @0;
-  }
-}
-
-static NSNumber *LXCurrentNowPlayingRate(void) {
-  NSNumber *rate = [LXNowPlayingInfoCache[MPNowPlayingInfoPropertyPlaybackRate] isKindOfClass:[NSNumber class]] ? LXNowPlayingInfoCache[MPNowPlayingInfoPropertyPlaybackRate] : nil;
-  return rate ?: LXDefaultNowPlayingRate();
-}
-
-static NSNumber *LXNowPlayingDefaultPlaybackRateValue(void) {
-  return @1;
-}
-
-static void LXSetNowPlayingPlaybackState(MPNowPlayingPlaybackState state, NSDictionary *options) {
-  LXNowPlayingState = state;
-
-  // 播放事件可能早于歌曲元数据到达。不要把只有 playbackRate、没有标题的
-  // 空字典发布给 MPNowPlayingInfoCenter：iOS 27 Beta 7 会把它识别成“未在播放”，
-  // 且后续补写元数据不一定重新显示控制中心媒体卡片。先缓存状态，等
-  // LXSetNowPlayingInfo 写入有效标题后再统一发布。
-  NSString *existingTitle = [LXNowPlayingInfoCache[MPMediaItemPropertyTitle] isKindOfClass:[NSString class]]
-    ? LXNowPlayingInfoCache[MPMediaItemPropertyTitle]
-    : nil;
-  if (existingTitle.length == 0) return;
-
-  NSMutableDictionary *info = LXNowPlayingMutableInfo();
-  NSDictionary *stateOptions = options ?: @{};
-  NSNumber *elapsedTime = [stateOptions[@"elapsedTime"] isKindOfClass:[NSNumber class]] ? stateOptions[@"elapsedTime"] : nil;
-  NSNumber *playbackRate = [stateOptions[@"playbackRate"] isKindOfClass:[NSNumber class]] ? stateOptions[@"playbackRate"] : nil;
-
-  if (elapsedTime != nil) info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsedTime;
-  else if (state == MPNowPlayingPlaybackStateStopped) info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = @0;
-
-  info[MPNowPlayingInfoPropertyPlaybackRate] = playbackRate ?: LXDefaultNowPlayingRate();
-  info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = LXNowPlayingDefaultPlaybackRateValue();
-  LXApplyNowPlayingInfo();
-}
-
-static void LXClearNowPlayingInfo(void) {
-  LXCancelNowPlayingArtworkTask();
-  LXNowPlayingArtworkRequestId += 1;
-  LXNowPlayingArtworkPath = nil;
-  LXNowPlayingInfoCache = nil;
-  LXNowPlayingState = MPNowPlayingPlaybackStateStopped;
-  LXApplyNowPlayingInfo();
-}
-
-static void LXHandleTrackPlayerLifecycleNotification(NSNotification *notification) {
-  NSDictionary *userInfo = [notification.userInfo isKindOfClass:[NSDictionary class]] ? notification.userInfo : @{};
-  NSString *event = [userInfo[@"event"] isKindOfClass:[NSString class]] ? userInfo[@"event"] : @"";
-  NSNumber *position = [userInfo[@"position"] isKindOfClass:[NSNumber class]] ? userInfo[@"position"] : nil;
-
-  if ([event isEqualToString:@"destroy"] || [event isEqualToString:@"reset"]) {
-    LXClearNowPlayingInfo();
-    return;
-  }
-
-  if (LXNowPlayingInfoCache.count == 0) return;
-
-  if ([event isEqualToString:@"seek"]) {
-    LXSetNowPlayingPlaybackState(LXNowPlayingState, @{
-      @"elapsedTime": position ?: @0,
-      @"playbackRate": LXCurrentNowPlayingRate(),
-    });
-    return;
-  }
-}
-
-static void LXRegisterTrackPlayerLifecycleObserver(void) {
-  if (LXTrackPlayerLifecycleObserver == nil) {
-    LXTrackPlayerLifecycleObserver = [[NSNotificationCenter defaultCenter] addObserverForName:LXTrackPlayerLifecycleNotificationName object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification * _Nonnull note) {
-      LXHandleTrackPlayerLifecycleNotification(note);
-    }];
-  }
-
-  if (LXNowPlayingApplicationObserver == nil) {
-    LXNowPlayingApplicationObserver = [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification * _Nonnull note) {
-      if (LXNowPlayingInfoCache.count == 0) return;
-      // iOS 27 Beta 7 可能在应用切换/控制中心展开后丢弃当前媒体会话；
-      // 重新提交缓存并同步状态可让控制中心恢复歌曲信息和播放按钮。
-      LXApplyNowPlayingInfo();
-    }];
-  }
-}
-
-static void LXSetNowPlayingInfo(NSDictionary *metadata) {
-  NSMutableDictionary *info = LXNowPlayingMutableInfo();
-
-  NSString *title = [metadata[@"title"] isKindOfClass:[NSString class]] ? metadata[@"title"] : nil;
-  NSString *artist = [metadata[@"artist"] isKindOfClass:[NSString class]] ? metadata[@"artist"] : nil;
-  NSString *album = [metadata[@"album"] isKindOfClass:[NSString class]] ? metadata[@"album"] : nil;
-  NSNumber *duration = [metadata[@"duration"] isKindOfClass:[NSNumber class]] ? metadata[@"duration"] : nil;
-  NSNumber *elapsedTime = [metadata[@"elapsedTime"] isKindOfClass:[NSNumber class]] ? metadata[@"elapsedTime"] : nil;
-  NSNumber *playbackRate = [metadata[@"playbackRate"] isKindOfClass:[NSNumber class]] ? metadata[@"playbackRate"] : nil;
-
-  if (title != nil) info[MPMediaItemPropertyTitle] = title;
-  if (artist != nil) info[MPMediaItemPropertyArtist] = artist;
-  if (album != nil) info[MPMediaItemPropertyAlbumTitle] = album;
-  if (duration != nil) info[MPMediaItemPropertyPlaybackDuration] = duration;
-  if (elapsedTime != nil) info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsedTime;
-  info[MPNowPlayingInfoPropertyPlaybackRate] = playbackRate ?: info[MPNowPlayingInfoPropertyPlaybackRate] ?: LXDefaultNowPlayingRate();
-  info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = info[MPNowPlayingInfoPropertyDefaultPlaybackRate] ?: LXNowPlayingDefaultPlaybackRateValue();
-
-  // 仅当调用方显式携带 artwork 字段时才更新封面。蓝牙歌词 / 逐行歌词更新只传
-  // { artist: 歌词 }（不含 artwork 键），若仍触发 LXSetNowPlayingArtwork(@"") 会把
-  // 控制中心 / 锁屏封面擦除，表现为“播放中封面闪烁/消失”。不携带时仅重应用信息即可。
-  if (metadata[@"artwork"] != nil) {
-    NSString *artworkPath = [metadata[@"artwork"] isKindOfClass:[NSString class]] ? metadata[@"artwork"] : @"";
-    LXSetNowPlayingArtwork(artworkPath);
-  } else {
-    LXApplyNowPlayingInfo();
   }
 }
 
@@ -1115,10 +822,6 @@ RCT_EXPORT_MODULE();
                                              selector:@selector(handleAudioRouteChange:)
                                                  name:AVAudioSessionRouteChangeNotification
                                                object:[AVAudioSession sharedInstance]];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(handleRemoteCommandNotification:)
-                                                 name:LXRemoteCommandNotificationName
-                                               object:nil];
   }
   return self;
 }
@@ -1128,7 +831,7 @@ RCT_EXPORT_MODULE();
 }
 
 - (NSArray<NSString *> *)supportedEvents {
-  return @[ @"headphones-disconnected", @"remote-command", @"screen-state", @"screen-size-changed" ];
+  return @[ @"headphones-disconnected", @"screen-state", @"screen-size-changed" ];
 }
 
 - (void)startObserving {
@@ -1169,20 +872,6 @@ RCT_EXPORT_MODULE();
   });
 }
 
-- (void)handleRemoteCommandNotification:(NSNotification *)notification {
-  if (!self.hasListeners) return;
-
-  NSDictionary *userInfo = [notification.userInfo isKindOfClass:[NSDictionary class]] ? notification.userInfo : @{};
-  NSString *command = [userInfo[@"command"] isKindOfClass:[NSString class]] ? userInfo[@"command"] : @"";
-  if (!command.length) return;
-
-  NSMutableDictionary *body = [NSMutableDictionary dictionaryWithDictionary:userInfo];
-  body[@"command"] = command;
-
-  dispatch_async(dispatch_get_main_queue(), ^{
-    [self sendEventWithName:@"remote-command" body:body];
-  });
-}
 
 RCT_EXPORT_METHOD(exitApp) {
   dispatch_async(dispatch_get_main_queue(), ^{
@@ -1316,7 +1005,6 @@ static BOOL LXBootstrapped = NO;
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions
 {
   LXEnsureLongFormAudioSession();
-  LXRegisterTrackPlayerLifecycleObserver();
   LXStoredLaunchOptions = launchOptions;
   self.initialProps = @{};
   // 窗口与 RNN 启动移到 SceneDelegate 的 willConnectTo，
