@@ -15,6 +15,7 @@
 #import <AVKit/AVKit.h>
 #import <React/RCTViewManager.h>
 #import <React/RCTConvert.h>
+#import <React/RCTLinkingManager.h>
 #import <Accelerate/Accelerate.h>
 #import <JavaScriptCore/JavaScriptCore.h>
 #import <math.h>
@@ -1051,6 +1052,29 @@ static BOOL LXBootstrapped = NO;
 
 @end
 
+
+// 链接唤起转发：lxmusic:// 与歌单/备份文件都经 RCTLinkingManager 交给 JS 的
+// Linking 监听（src/core/init/deeplink）。文件是安全作用域 URL，先拷到临时目录
+// 再转发，否则 JS 侧 stat/读取会因无权限失败。
+static NSURL *LXPreparedOpenURL(NSURL *url) {
+  if (!url.isFileURL) return url;
+  BOOL scoped = [url startAccessingSecurityScopedResource];
+  NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"LXOpenIn"];
+  [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+  NSString *dest = [dir stringByAppendingPathComponent:url.lastPathComponent ?: @"file"];
+  [[NSFileManager defaultManager] removeItemAtPath:dest error:nil];
+  NSError *error = nil;
+  BOOL ok = [[NSFileManager defaultManager] copyItemAtPath:url.path toPath:dest error:&error];
+  if (scoped) [url stopAccessingSecurityScopedResource];
+  return ok ? [NSURL fileURLWithPath:dest] : url;
+}
+
+static void LXForwardOpenURL(NSURL *url) {
+  [RCTLinkingManager application:UIApplication.sharedApplication
+                         openURL:LXPreparedOpenURL(url)
+                         options:@{}];
+}
+
 @implementation LXSceneDelegate
 
 - (void)scene:(UIScene *)scene
@@ -1058,11 +1082,29 @@ static BOOL LXBootstrapped = NO;
                  options:(UISceneConnectionOptions *)connectionOptions
 {
   if (![scene isKindOfClass:[UIWindowScene class]]) return;
+  // 冷启动被链接/文件唤起：塞进 launchOptions，JS 的 Linking.getInitialURL 才能拿到。
+  NSURL *initialURL = connectionOptions.URLContexts.anyObject.URL;
+  if (initialURL != nil && !LXBootstrapped) {
+    NSMutableDictionary *options = [NSMutableDictionary dictionaryWithDictionary:LXStoredLaunchOptions ?: @{}];
+    options[UIApplicationLaunchOptionsURLKey] = LXPreparedOpenURL(initialURL);
+    LXStoredLaunchOptions = [options copy];
+  }
   UIWindow *window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
   self.window = window;
   AppDelegate *appDelegate = (AppDelegate *)UIApplication.sharedApplication.delegate;
   [appDelegate lx_bootstrapWithWindow:window];
   [window makeKeyAndVisible];
+  if (initialURL != nil && LXBootstrapped && LXStoredLaunchOptions[UIApplicationLaunchOptionsURLKey] == nil) {
+    LXForwardOpenURL(initialURL);
+  }
+}
+
+// 热启动（App 已在后台）被链接/文件唤起。
+- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts
+{
+  for (UIOpenURLContext *context in URLContexts) {
+    LXForwardOpenURL(context.URL);
+  }
 }
 
 @end
