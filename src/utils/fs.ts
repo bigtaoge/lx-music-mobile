@@ -1,4 +1,5 @@
 import RNFS from 'react-native-fs'
+import { NativeModules, Platform } from 'react-native'
 import {
   Dirs,
   FileSystem,
@@ -22,6 +23,12 @@ export const externalStorageDirectoryPath = Dirs.SDCardDir
 export const privateStorageDirectoryPath = Dirs.DocumentDir
 
 export const getExternalStoragePaths = async(is_removable?: boolean) => _getExternalStoragePaths(is_removable)
+
+// iOS 系统保存框：把已生成的文件导出到用户选的位置，保存成功返回 true，取消返回 false。
+export const exportFile = async(path: string): Promise<boolean> => {
+  if (Platform.OS !== 'ios') return false
+  return NativeModules.FileSystemModule.exportFile(path)
+}
 
 export const selectManagedFolder = async(isPersist: boolean = false) => AndroidScoped.openDocumentTree(isPersist)
 export const selectFile = async(options: OpenDocumentOptions) => AndroidScoped.openDocument(options)

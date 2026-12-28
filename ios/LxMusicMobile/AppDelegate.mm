@@ -1138,6 +1138,7 @@ static NSMutableArray<NSURL *> *LXScopedFolderURLs = nil;
 
 @interface LXDocumentPickerDelegate : NSObject <UIDocumentPickerDelegate>
 @property (nonatomic, assign) BOOL folder;
+@property (nonatomic, assign) BOOL exportMode;
 @property (nonatomic, copy) NSString *toPath;
 @property (nonatomic, copy) RCTPromiseResolveBlock resolve;
 @property (nonatomic, copy) RCTPromiseRejectBlock reject;
@@ -1176,6 +1177,11 @@ static NSMutableArray<NSURL *> *LXScopedFolderURLs = nil;
 - (void)documentPicker:(UIDocumentPickerViewController *)controller
     didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
 {
+  if (self.exportMode) {
+    self.resolve(@(YES));
+    [self finish];
+    return;
+  }
   NSURL *url = urls.firstObject;
   if (url == nil) {
     self.resolve(nil);
@@ -1209,7 +1215,7 @@ static NSMutableArray<NSURL *> *LXScopedFolderURLs = nil;
 
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller
 {
-  self.resolve(nil);
+  self.resolve(self.exportMode ? @(NO) : nil);
   [self finish];
 }
 
@@ -1835,6 +1841,29 @@ RCT_EXPORT_METHOD(openDocumentTree:(BOOL)persist
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
   [self lx_presentDocumentPickerForFolder:YES options:@{} resolver:resolve rejecter:reject];
+}
+
+// 系统保存框：把已生成的文件导出到用户选的位置（保存/移动按钮），取消返回 NO。
+RCT_EXPORT_METHOD(exportFile:(NSString *)path
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  dispatch_async(dispatch_get_main_queue(), ^{
+    NSURL *url = [NSURL fileURLWithPath:path];
+    UIDocumentPickerViewController *picker =
+      [[UIDocumentPickerViewController alloc] initForExportingURLs:@[ url ] asCopy:YES];
+    __block id delegate = nil;
+    delegate = [[LXDocumentPickerDelegate alloc] initWithFolder:NO
+                                                         toPath:nil
+                                                       resolver:resolve
+                                                       rejecter:reject
+                                                     completion:^{ delegate = nil; }];
+    ((LXDocumentPickerDelegate *)delegate).exportMode = YES;
+    picker.delegate = delegate;
+    UIViewController *root = UIApplication.sharedApplication.keyWindow.rootViewController;
+    while (root.presentedViewController != nil) root = root.presentedViewController;
+    [root presentViewController:picker animated:YES completion:nil];
+  });
 }
 
 RCT_EXPORT_METHOD(openDocument:(NSDictionary *)options

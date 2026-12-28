@@ -53,7 +53,10 @@ export default forwardRef<ChoosePathType, ChoosePathProps>(({
 
   useImperativeHandle(ref, () => ({
     show(options) {
-      if (Platform.OS === 'ios' && options.dirOnly) {
+      if (Platform.OS === 'ios' && options.dirOnly && !options.isPersist) {
+        // iOS 导出不选文件夹：直接确认，导出动作生成文件后弹系统保存框（带保存按钮）。
+        onConfirm('')
+      } else if (Platform.OS === 'ios' && options.dirOnly) {
         // iOS 内置选择器只能看沙盒，选文件夹一律走系统选择器（我的 iPhone / iCloud 云盘）。
         void selectManagedFolder().then((dir) => {
           if (!dir || isUnmounted.current) return

@@ -4,6 +4,8 @@ import { filterMusicList, fixNewMusicInfoQuality, toNewMusicInfo } from '@/utils
 import { log } from '@/utils/log'
 import { confirmDialog, handleReadFile, handleSaveFile, showImportTip, toast } from '@/utils/tools'
 import listState from '@/store/list/state'
+import { Platform } from 'react-native'
+import { exportFile, temporaryDirectoryPath } from '@/utils/fs'
 
 
 const getAllLists = async() => {
@@ -191,17 +193,21 @@ const exportAllList = async(path: string) => {
     data: await getAllLists(),
   }))
 
-  try {
-    await handleSaveFile(path + '/lx_list.lxmc', data)
-  } catch (error: any) {
-    log.error(error.stack)
+  if (Platform.OS === 'ios') {
+    const tempPath = temporaryDirectoryPath + '/lx_list.lxmc'
+    await handleSaveFile(tempPath, data)
+    const saved = await exportFile(tempPath)
+    if (!saved) throw new Error('cancelled')
+    return
   }
+  await handleSaveFile(path + '/lx_list.lxmc', data)
 }
 export const handleExportList = (path: string) => {
   toast(global.i18n.t('setting_backup_part_export_list_tip_zip'))
   void exportAllList(path).then(() => {
     toast(global.i18n.t('setting_backup_part_export_list_tip_success'))
   }).catch((err: any) => {
+    if (err.message === 'cancelled') return
     log.error(err.message)
     toast(global.i18n.t('setting_backup_part_export_list_tip_failed') + ': ' + (err.message as string))
   })
