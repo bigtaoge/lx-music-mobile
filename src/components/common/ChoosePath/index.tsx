@@ -1,4 +1,5 @@
 import { useState, useRef, forwardRef, useImperativeHandle } from 'react'
+import { Platform } from 'react-native'
 // import { StyleSheet, View, Text, StatusBar, ScrollView } from 'react-native'
 
 // import { useGetter, useDispatch } from '@/store'
@@ -7,7 +8,7 @@ import List, { type ListType } from './List'
 import ConfirmAlert, { type ConfirmAlertType } from '@/components/common/ConfirmAlert'
 import { toast, TEMP_FILE_PATH, checkStoragePermissions, requestStoragePermission, confirmDialog } from '@/utils/tools'
 import { useI18n } from '@/lang'
-import { selectFile, unlink } from '@/utils/fs'
+import { selectFile, selectManagedFolder, unlink } from '@/utils/fs'
 import { useUnmounted } from '@/utils/hooks'
 import settingState from '@/store/setting/state'
 import { log } from '@/utils/log'
@@ -52,7 +53,15 @@ export default forwardRef<ChoosePathType, ChoosePathProps>(({
 
   useImperativeHandle(ref, () => ({
     show(options) {
-      if (!settingState.setting['common.useSystemFileSelector'] || options.dirOnly) {
+      if (Platform.OS === 'ios' && options.dirOnly) {
+        // iOS 内置选择器只能看沙盒，选文件夹一律走系统选择器（我的 iPhone / iCloud 云盘）。
+        void selectManagedFolder().then((dir) => {
+          if (!dir || isUnmounted.current) return
+          onConfirm(dir.path)
+        }).catch(err => {
+          log.warn('open document tree failed: ' + err.message)
+        })
+      } else if ((Platform.OS !== 'ios' && !settingState.setting['common.useSystemFileSelector']) || options.dirOnly) {
         // if (options.isPersist) {
         void handleOpenExternalStorage(options)
         // } else {

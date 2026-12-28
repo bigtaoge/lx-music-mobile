@@ -13,6 +13,7 @@
 #import <Security/Security.h>
 #import <AVFoundation/AVFoundation.h>
 #import <AVKit/AVKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <React/RCTViewManager.h>
 #import <React/RCTConvert.h>
 #import <React/RCTLinkingManager.h>
@@ -1131,6 +1132,89 @@ static void LXForwardOpenURL(NSURL *url) {
 @interface FileSystemModule : NSObject <RCTBridgeModule>
 @end
 
+// 文件夹选择后保持安全作用域开启（本进程内），JS 随后往该目录写导出文件才有权限。
+static NSMutableArray<NSURL *> *LXScopedFolderURLs = nil;
+
+
+@interface LXDocumentPickerDelegate : NSObject <UIDocumentPickerDelegate>
+@property (nonatomic, assign) BOOL folder;
+@property (nonatomic, copy) NSString *toPath;
+@property (nonatomic, copy) RCTPromiseResolveBlock resolve;
+@property (nonatomic, copy) RCTPromiseRejectBlock reject;
+@property (nonatomic, copy) void (^completion)(void);
+- (instancetype)initWithFolder:(BOOL)folder
+                        toPath:(NSString *)toPath
+                      resolver:(RCTPromiseResolveBlock)resolve
+                      rejecter:(RCTPromiseRejectBlock)reject
+                    completion:(void (^)(void))completion;
+@end
+
+@implementation LXDocumentPickerDelegate
+
+- (instancetype)initWithFolder:(BOOL)folder
+                        toPath:(NSString *)toPath
+                      resolver:(RCTPromiseResolveBlock)resolve
+                      rejecter:(RCTPromiseRejectBlock)reject
+                    completion:(void (^)(void))completion
+{
+  self = [super init];
+  if (self != nil) {
+    _folder = folder;
+    _toPath = [toPath copy];
+    _resolve = [resolve copy];
+    _reject = [reject copy];
+    _completion = [completion copy];
+  }
+  return self;
+}
+
+- (void)finish
+{
+  if (self.completion != nil) self.completion();
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller
+    didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
+{
+  NSURL *url = urls.firstObject;
+  if (url == nil) {
+    self.resolve(nil);
+    [self finish];
+    return;
+  }
+  if (self.folder) {
+    [url startAccessingSecurityScopedResource];
+    if (LXScopedFolderURLs == nil) LXScopedFolderURLs = [NSMutableArray array];
+    [LXScopedFolderURLs addObject:url];
+    self.resolve(@{ @"path": url.path ?: @"" });
+    [self finish];
+    return;
+  }
+  // asCopy:YES 时 url 已是沙盒内副本；拷到 JS 指定的临时目录并保留原文件名/后缀。
+  NSString *dir = self.toPath.length ? self.toPath : NSTemporaryDirectory();
+  [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                            withIntermediateDirectories:YES
+                                             attributes:nil
+                                                  error:nil];
+  NSString *dest = [dir stringByAppendingPathComponent:url.lastPathComponent ?: @"file"];
+  [[NSFileManager defaultManager] removeItemAtPath:dest error:nil];
+  NSError *error = nil;
+  if ([[NSFileManager defaultManager] copyItemAtPath:url.path toPath:dest error:&error]) {
+    self.resolve(@{ @"data": dest });
+  } else {
+    self.reject(@"ERROR", error.localizedDescription ?: @"copy picked file failed", error);
+  }
+  [self finish];
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller
+{
+  self.resolve(nil);
+  [self finish];
+}
+
+@end
+
 @implementation FileSystemModule
 
 RCT_EXPORT_MODULE();
@@ -1710,20 +1794,54 @@ RCT_EXPORT_METHOD(releasePersistableUriPermission:(NSString *)uri)
   // iOS 上无操作
 }
 
-#pragma mark - Android 专属文件选择器（iOS 暂不支持）
+#pragma mark - 系统文件选择器（UIDocumentPicker）
+
+- (void)lx_presentDocumentPickerForFolder:(BOOL)folder
+                                  options:(NSDictionary *)options
+                                 resolver:(RCTPromiseResolveBlock)resolve
+                                 rejecter:(RCTPromiseRejectBlock)reject
+{
+  dispatch_async(dispatch_get_main_queue(), ^{
+    NSArray<UTType *> *types;
+    if (folder) {
+      types = @[ UTTypeFolder ];
+    } else {
+      NSMutableArray<UTType *> *list = [NSMutableArray array];
+      for (NSString *ext in options[@"extTypes"] ?: @[]) {
+        UTType *type = [UTType typeWithFilenameExtension:ext];
+        if (type != nil) [list addObject:type];
+      }
+      types = list.count ? list : @[ UTTypeData ];
+    }
+    UIDocumentPickerViewController *picker =
+      [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:!folder];
+    picker.allowsMultipleSelection = NO;
+    NSString *toPath = options[@"toPath"];
+    __block id delegate = nil;
+    delegate = [[LXDocumentPickerDelegate alloc] initWithFolder:folder
+                                                         toPath:toPath
+                                                       resolver:resolve
+                                                       rejecter:reject
+                                                     completion:^{ delegate = nil; }];
+    picker.delegate = delegate;
+    UIViewController *root = UIApplication.sharedApplication.keyWindow.rootViewController;
+    while (root.presentedViewController != nil) root = root.presentedViewController;
+    [root presentViewController:picker animated:YES completion:nil];
+  });
+}
 
 RCT_EXPORT_METHOD(openDocumentTree:(BOOL)persist
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
-  [self reject:reject withMessage:@"openDocumentTree is not supported on iOS"];
+  [self lx_presentDocumentPickerForFolder:YES options:@{} resolver:resolve rejecter:reject];
 }
 
 RCT_EXPORT_METHOD(openDocument:(NSDictionary *)options
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
-  [self reject:reject withMessage:@"openDocument is not supported on iOS"];
+  [self lx_presentDocumentPickerForFolder:NO options:options resolver:resolve rejecter:reject];
 }
 
 @end
