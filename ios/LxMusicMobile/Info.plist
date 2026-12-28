@@ -22,14 +22,26 @@
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>洛雪音乐备份</string>
+			<string>音频文件</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
 			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>cn.toside.music.mobile.backup</string>
+				<string>public.audio</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>洛雪音源脚本</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.netscape.javascript-source</string>
 			</array>
 		</dict>
 	</array>
@@ -134,23 +146,6 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>lxmc</string>
-				</array>
-			</dict>
-		</dict>
-		<dict>
-			<key>UTTypeConformsTo</key>
-			<array>
-				<string>public.data</string>
-			</array>
-			<key>UTTypeDescription</key>
-			<string>洛雪音乐备份</string>
-			<key>UTTypeIdentifier</key>
-			<string>cn.toside.music.mobile.backup</string>
-			<key>UTTypeTagSpecification</key>
-			<dict>
-				<key>public.filename-extension</key>
-				<array>
-					<string>bin</string>
 				</array>
 			</dict>
 		</dict>

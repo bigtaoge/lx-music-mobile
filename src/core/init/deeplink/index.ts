@@ -1,4 +1,4 @@
-import { Linking } from 'react-native'
+import { Linking, Platform } from 'react-native'
 import { errorDialog } from './utils'
 import { handleMusicAction } from './musicAction'
 import { handlePlayerAction, type PlayerAction } from './playerAction'
@@ -41,8 +41,19 @@ const handleLinkAction = async(link: string) => {
   }
 }
 
+// iOS 转发过来的是 file:// 字符串（中文名百分号编码），原生文件接口只认普通路径。
+const toLocalPath = (link: string) => {
+  if (Platform.OS !== 'ios' || !link.startsWith('file://')) return link
+  const path = link.slice('file://'.length)
+  try {
+    return decodeURIComponent(path)
+  } catch {
+    return path
+  }
+}
+
 const handleFileAction = async(link: string) => {
-  const file = await stat(link)
+  const file = await stat(toLocalPath(link))
   // console.log(file)
   switch (extname(file.name)) {
     case 'json':
