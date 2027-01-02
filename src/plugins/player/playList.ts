@@ -17,6 +17,17 @@ export const state = {
   prevDuration: -1,
 }
 
+// 写 Now Playing 前现查播放状态，不能用缓存值：切歌/缓冲瞬间采样到的
+// 还不是 Playing，速率会被写成 0，灵动岛就停在三角（实际在播）。
+// 缓冲/加载中但用户意图是播放（playerState.isPlay）也按播放算，
+// 免得 160/420/900ms 延迟重发拿旧状态把正确的速率盖回去。
+const resolvePlayingState = async(): Promise<boolean> => {
+  const playerStateValue = await TrackPlayer.getState()
+  state.isPlaying = playerStateValue == State.Playing ||
+    (playerState.isPlay && (playerStateValue == State.Buffering || playerStateValue == State.Connecting))
+  return state.isPlaying
+}
+
 // iOS 上 track-player 的 JS 包装层把原生返回的秒数又除以 1000，
 // getDuration()/getPosition() 拿到的是“秒 / 1000”，不能直接用。
 // 这里直接读原生模块，拿到的是真正的秒数（和 utils.ts 的
@@ -278,7 +289,7 @@ const updateMetaInfo = async(mInfo: LX.Player.MusicInfo) => {
   //   duration = global.playInfo.duration || 0
   // }
   // console.log('+++++updateMetaInfo+++++', mInfo.name)
-  state.isPlaying = await TrackPlayer.getState() == State.Playing
+  await resolvePlayingState()
   let artwork = isShowNotificationImage ? mInfo.pic ?? prevArtwork : undefined
   if (mInfo.pic) prevArtwork = mInfo.pic
   let title: string
@@ -335,15 +346,15 @@ const updateMetaInfo = async(mInfo: LX.Player.MusicInfo) => {
           lyric: getCurrentFullLyric(mInfo.id),
         }
   }
-  await TrackPlayer.updateNowPlayingMetadata(await buildNowPlayingMetadata(), state.isPlaying)
+  await TrackPlayer.updateNowPlayingMetadata(await buildNowPlayingMetadata(), await resolvePlayingState())
   if (Platform.OS == 'ios') {
     const musicId = mInfo.id
     for (const delay of [160, 420, 900]) {
       setTimeout(() => {
         if (playerState.musicInfo.id == musicId) {
-          void buildNowPlayingMetadata().then((metadata) => {
+          void buildNowPlayingMetadata().then(async(metadata) => {
             if (playerState.musicInfo.id == musicId) {
-              void TrackPlayer.updateNowPlayingMetadata(metadata, state.isPlaying)
+              void TrackPlayer.updateNowPlayingMetadata(metadata, await resolvePlayingState())
             }
           })
         }
