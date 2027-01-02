@@ -29,12 +29,23 @@ export default () => {
 
   let isScreenOn = true
 
+  // 冷启动首播灵动岛/锁屏三角：Now Playing 状态写在音频真正出声之前
+  // 系统不认。等进度第一次实际前进（音频已在播、会话已建好）时补写一次，
+  // 每首歌每次播放只补一次，不猜固定延迟（慢网缓冲可能晚于补发时间）。
+  let lastPosition: number | null = null
+  let resyncedMusicId: string | null = null
+
   const getCurrentTime = () => {
     let id = playerState.musicInfo.id
     void getAccuratePosition().then(position => {
       if (!position || id != playerState.musicInfo.id) return
       setNowPlayTime(position)
       if (!playerState.isPlay) return
+      if (lastPosition != null && position - lastPosition >= 0.5 && resyncedMusicId != id) {
+        resyncedMusicId = id
+        void delayUpdateMusicInfo(playerState.musicInfo)
+      }
+      lastPosition = position
 
       if (settingState.setting['player.isSavePlayTime'] && !playerState.playMusicInfo.isTempPlay && isScreenOn) {
         delaySavePlayInfo()
@@ -98,6 +109,8 @@ export default () => {
 
 
   const handlePlay = () => {
+    lastPosition = null
+    resyncedMusicId = null
     void getMaxTime()
     // prevProgressStatus = 'normal'
     // handleSetTaskBarState(playProgress.progress, prevProgressStatus)

@@ -210,15 +210,16 @@ def lx_patch_trackplayer_nowplaying(installer)
   prev5_swift = "@objc(updateNowPlayingMetadata:playing:resolver:rejecter:)\n    public func updateNowPlayingMetadata(metadata: [String: Any], playing: NSNumber?, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {\n        Metadata.update(for: player, with: metadata)\n        if let playing = playing {\n            player.nowPlayingInfoController.set(keyValue: NowPlayingInfoProperty.playbackRate(playing.boolValue ? 1.0 : 0.0))\n            let session = AVAudioSession.sharedInstance()\n            if session.routeSharingPolicy != .longFormAudio {\n                try? session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: session.categoryOptions)\n            }\n        }\n        resolve(NSNull())\n    }"
   # 最终清理（2026-12-26）：setupPlayer 本来就带长音频策略，元数据更新时
   # 重申多余，删去；只保留 playbackRate 写入。prev5 为清理前版本。
-  # 2027-01-02：灵动岛/锁屏偶发三角（实际在播、过一会自愈），JS 传参已
-  # 排除（playing 与 App 按钮同源）。速率之外同时写 playbackState，
-  # 两个字段互相印证，防系统只认其中一个时显示暂停。
-  new_swift = "@objc(updateNowPlayingMetadata:playing:resolver:rejecter:)\n    public func updateNowPlayingMetadata(metadata: [String: Any], playing: NSNumber?, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {\n        Metadata.update(for: player, with: metadata)\n        if let playing = playing {\n            player.nowPlayingInfoController.set(keyValue: NowPlayingInfoProperty.playbackRate(playing.boolValue ? 1.0 : 0.0))\n            if #available(iOS 13.0, *) {\n                MPNowPlayingInfoCenter.default().playbackState = playing.boolValue ? .playing : .paused\n            }\n        }\n        resolve(NSNull())\n    }"
+  # 2027-01-02 曾加 playbackState 试修冷启动首播三角，苹果文档写明它只
+  # 适用于 macOS、iOS 忽略，已撤回；prev6 为带 playbackState 的版本，
+  # 本地已打该补丁时 pod install 自动收敛回 prev_swift。
+  prev6_swift = "@objc(updateNowPlayingMetadata:playing:resolver:rejecter:)\n    public func updateNowPlayingMetadata(metadata: [String: Any], playing: NSNumber?, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {\n        Metadata.update(for: player, with: metadata)\n        if let playing = playing {\n            player.nowPlayingInfoController.set(keyValue: NowPlayingInfoProperty.playbackRate(playing.boolValue ? 1.0 : 0.0))\n            if #available(iOS 13.0, *) {\n                MPNowPlayingInfoCenter.default().playbackState = playing.boolValue ? .playing : .paused\n            }\n        }\n        resolve(NSNull())\n    }"
+  new_swift = prev_swift
   if swift.include?(new_swift)
     Pod::UI.puts 'TrackPlayer nowplaying swift already patched'.yellow
-  elsif swift.include?(prev_swift)
-    File.binwrite(swift_path, swift.sub(prev_swift, new_swift))
-    Pod::UI.puts "Patched TrackPlayer nowplaying swift (playbackState): #{swift_path}"
+  elsif swift.include?(prev6_swift)
+    File.binwrite(swift_path, swift.sub(prev6_swift, new_swift))
+    Pod::UI.puts "Patched TrackPlayer nowplaying swift (remove playbackState): #{swift_path}"
   elsif swift.include?(prev5_swift)
     File.binwrite(swift_path, swift.sub(prev5_swift, new_swift))
     Pod::UI.puts "Patched TrackPlayer nowplaying swift (cleanup): #{swift_path}"
