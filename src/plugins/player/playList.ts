@@ -17,14 +17,13 @@ export const state = {
   prevDuration: -1,
 }
 
-// 写 Now Playing 前现查播放状态，不能用缓存值：切歌/缓冲瞬间采样到的
-// 还不是 Playing，速率会被写成 0，灵动岛就停在三角（实际在播）。
-// 缓冲/加载中但用户意图是播放（playerState.isPlay）也按播放算，
-// 免得 160/420/900ms 延迟重发拿旧状态把正确的速率盖回去。
+// Now Playing 的播放速率以 JS 侧播放意图 playerState.isPlay 为准，
+// 不能用 TrackPlayer.getState()：真机实测播放中它也会报非 Playing
+// （逐行歌词每行都在重写，岛上却一直停在三角），速率被写成 0。
+// playerState.isPlay 由 play/pause/stop/error 事件维护，和 App 内
+// 播放按钮同一数据源，按钮是对的就以它为准。
 const resolvePlayingState = async(): Promise<boolean> => {
-  const playerStateValue = await TrackPlayer.getState()
-  state.isPlaying = playerStateValue == State.Playing ||
-    (playerState.isPlay && (playerStateValue == State.Buffering || playerStateValue == State.Connecting))
+  state.isPlaying = playerState.isPlay
   return state.isPlaying
 }
 
