@@ -311,8 +311,11 @@ const updateMetaInfo = async(mInfo: LX.Player.MusicInfo) => {
   // 第 2 个 playing 由 Podfile 补丁接进桥声明，JS 包装层本来就会传，不用改。
   // iOS 上按 LX-Y/skyhc 的格式：标题永远是歌名，当前歌词放 artist，
   // album 置空；否则灵动岛/锁屏会把歌词行当歌名、或显示成上一首。
-  // 再按 [0, 160, 420, 900]ms 错峰重发一次，防止切歌瞬间原生用旧轨道
+  // 再按 [0, 160, 420, 900, 2000, 4000]ms 错峰重发一次，防止切歌瞬间原生用旧轨道
   // 信息把这次更新盖掉（仍是同一首才重发，切走就不发了）。
+  // 2s/4s 两次是为冷启动首播：Now Playing 会话还没建立时状态写早了系统不认，
+  // 灵动岛/锁屏停在三角（2027-01-02 真机规律：杀 App 重开首播必现、
+  // 切 App 重进触发重写就好），等会话建好后补写一次。
   // prevDuration 没值时（切歌瞬间、刚启动）直接读一次原生，拿到就存回去。
   // 【2026-12-09 审查修复】拼 metadata 的逻辑抽成一个函数：160/420/900ms
   // 的延迟重发每次都要现拼一份，不能复用第一次那份——第一次的 elapsedTime
@@ -348,7 +351,7 @@ const updateMetaInfo = async(mInfo: LX.Player.MusicInfo) => {
   await TrackPlayer.updateNowPlayingMetadata(await buildNowPlayingMetadata(), await resolvePlayingState())
   if (Platform.OS == 'ios') {
     const musicId = mInfo.id
-    for (const delay of [160, 420, 900]) {
+    for (const delay of [160, 420, 900, 2000, 4000]) {
       setTimeout(() => {
         if (playerState.musicInfo.id == musicId) {
           void buildNowPlayingMetadata().then(async(metadata) => {
