@@ -1,4 +1,4 @@
-import TrackPlayer, { State } from 'react-native-track-player'
+import TrackPlayer from 'react-native-track-player'
 import { NativeModules, Platform } from 'react-native'
 import BackgroundTimer from 'react-native-background-timer'
 import { defaultUrl } from '@/config'
